@@ -1,0 +1,45 @@
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+db-path = "/usr/local/cargo/advisory-dbs"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "BSL-1.0",
+    "OpenSSL",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    { name = "blst", reason = "BLS12-381 banned by Centrium hard constraint" },
+    { name = "ark-bls12-381", reason = "BLS12-381 banned by Centrium hard constraint" },
+    { name = "bls12_381", reason = "BLS12-381 banned by Centrium hard constraint" },
+    { name = "commonware-dkg", reason = "DKG/resharing banned by Centrium hard constraint" },
+    { name = "alloy", reason = "No EVM inside Centrium L1" },
+    { name = "ethers", reason = "No EVM inside Centrium L1" },
+    { name = "revm", reason = "No EVM inside Centrium L1" },
+    { name = "pqcrypto-mldsa", reason = "Banned per RUSTSEC-2026-0586; unmaintained and broken AVX2 verification" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

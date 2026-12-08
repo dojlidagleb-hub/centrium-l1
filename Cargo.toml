@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/centrium-crypto",
+    "crates/centrium-types",
+    "crates/centrium-state",
+    "crates/centrium-consensus",
+    "crates/centrium-node",
+    "crates/centrium-rpc",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# Cryptography (Rule A.3)
+ml-dsa = "0.1.2"
+aws-lc-rs = "1.19.0"
+ed25519-zebra = "5.0.1"
+slh-dsa = "0.2.0"
+sha2 = "0.11.3"
+
+# Commonware (single coordinated version 2026.11.0)
+commonware-consensus = "2026.11.0"
+commonware-p2p = "2026.11.0"
+commonware-runtime = "2026.11.0"
+commonware-codec = "2026.11.0"
+commonware-cryptography = "2026.11.0"
+
+# Storage, RPC, Serialization, Testing
+redb = "5.0.1"
+jsonrpsee = "0.26.2"
+tokio = "1.54.1"
+serde = "1.0.229"
+serde_json = "1.0.157"
+proptest = "1.12.0"
+
+# Workspace crates
+centrium-crypto = { path = "crates/centrium-crypto" }
+centrium-types = { path = "crates/centrium-types" }
+centrium-state = { path = "crates/centrium-state" }
+centrium-consensus = { path = "crates/centrium-consensus" }
