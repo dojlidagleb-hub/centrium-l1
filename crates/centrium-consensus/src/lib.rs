@@ -20,10 +20,60 @@ pub const fn crate_id() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::crate_id;
 
     #[test]
     fn smoke_crate_id() {
         assert_eq!(crate_id(), "centrium-consensus");
+    }
+
+    #[test]
+    fn no_centrium_crate_uses_bls12381_or_blst() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("workspace root");
+        let crates_dir = workspace_root.join("crates");
+        let forbidden = ["blst", "bls12381", "bls12_381"];
+
+        for entry in std::fs::read_dir(&crates_dir).expect("read crates dir") {
+            let crate_path = entry.expect("dir entry").path();
+            if !crate_path.is_dir() {
+                continue;
+            }
+            let manifest = crate_path.join("Cargo.toml");
+            let manifest_text = std::fs::read_to_string(&manifest).expect("read Cargo.toml");
+            for term in forbidden {
+                assert!(
+                    !manifest_text.contains(term),
+                    "forbidden term `{term}` found in {}",
+                    manifest.display()
+                );
+            }
+
+            let src_dir = crate_path.join("src");
+            if src_dir.is_dir() {
+                scan_dir_no_bls(&src_dir, &crate_path);
+            }
+        }
+    }
+
+    fn scan_dir_no_bls(dir: &Path, crate_path: &Path) {
+        for entry in std::fs::read_dir(dir).expect("read src dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                scan_dir_no_bls(&path, crate_path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let text = std::fs::read_to_string(&path).expect("read rs");
+                let prod_part = text.split("#[cfg(test)]").next().unwrap_or(&text);
+                assert!(
+                    !prod_part.contains("blst::") && !prod_part.contains("bls12381"),
+                    "forbidden BLS symbol found in non-test code of {}",
+                    path.strip_prefix(crate_path).unwrap_or(&path).display()
+                );
+            }
+        }
     }
 }

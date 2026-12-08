@@ -55,5 +55,12 @@ jobs:
           install -m 0755 "cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny" "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-deny"
           rm -rf /tmp/cargo-deny*
 
+      - name: Verify zero BLS12-381 usage in Centrium crates
+        run: |
+          if grep -rnE '(^|[^a-zA-Z0-9_])(blst|bls12381|bls12_381)([^a-zA-Z0-9_]|$)' crates/*/Cargo.toml; then
+            echo "ERROR: BLS12-381 dependency found in Centrium crate manifests"
+            exit 1
+          fi
+
       - name: Run cargo-deny checks
         run: cargo deny --locked check

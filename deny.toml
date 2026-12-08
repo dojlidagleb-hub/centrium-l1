@@ -29,7 +29,7 @@ allow = [
 multiple-versions = "warn"
 wildcards = "deny"
 deny = [
-    { name = "blst", reason = "BLS12-381 banned by Centrium hard constraint" },
+    { name = "blst", wrappers = ["commonware-cryptography"], reason = "BLS12-381 banned in Centrium; allowed only as unused transitive dep inside commonware-cryptography" },
     { name = "ark-bls12-381", reason = "BLS12-381 banned by Centrium hard constraint" },
     { name = "bls12_381", reason = "BLS12-381 banned by Centrium hard constraint" },
     { name = "commonware-dkg", reason = "DKG/resharing banned by Centrium hard constraint" },
