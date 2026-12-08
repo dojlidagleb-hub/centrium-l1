@@ -23,21 +23,30 @@ Verified against `crates.io` on **2026-12-08**.
 | OS CSPRNG | `getrandom` | `0.4.4` | 2026-12-02 | Transitive dep of `ml-dsa`; `sys_rng` feature |
 | Secret zeroization | `zeroize` | `1.9.2` | 2026-11-28 | Transitive dep of `ml-dsa` / `ed25519-zebra` |
 | Consensus | `commonware-consensus` | `2026.11.0` | 2026-11-20 | Coordinated version |
+| Consensus actors | `commonware-actor` | `2026.11.0` | 2026-11-20 | Actor `Feedback` trait (M5+) |
+| Parallel strategy | `commonware-parallel` | `2026.11.0` | 2026-11-20 | `Sequential` verification strategy |
 | P2P networking | `commonware-p2p` | `2026.11.0` | 2026-11-20 | Coordinated version |
-| Runtime | `commonware-runtime` | `2026.11.0` | 2026-11-20 | Coordinated version |
+| Runtime | `commonware-runtime` | `2026.11.0` | 2026-11-20 | Deterministic sim & Tokio runtime |
+| P2P encrypted stream | `commonware-stream` | `2026.11.0` | 2026-11-20 | `SakeCups` handshake & cipher |
 | Canonical codecs | `commonware-codec` | `2026.11.0` | 2026-11-20 | Coordinated version |
 | Cryptography traits | `commonware-cryptography` | `2026.11.0` | 2026-11-20 | Coordinated version |
+| Commonware utils | `commonware-utils` | `2026.11.0` | 2026-11-20 | `Set`, `Map`, channels, durations |
 | Embedded storage | `redb` | `5.0.1` | 2026-12-02 | State and block persistence |
 | Byte buffers | `bytes` | `1.12.1` | 2026-08-01 | Codec buffer trait (`commonware-codec`) |
+| Async utilities | `futures` | `0.3.34` | 2026-09-14 | `select!` multiplexing in node loop |
+| RNG traits | `rand_core` | `0.10.1` | 2026-09-01 | Commonware runtime RNG bound |
 | JSON-RPC | `jsonrpsee` | `0.26.2` | 2026-11-18 | RPC server/client |
 | Async runtime | `tokio` | `1.54.1` | 2026-10-21 | Async runtime |
+| Structured logging | `tracing` | `0.1.44` | 2026-08-20 | Node/consensus observability |
+| Log subscriber | `tracing-subscriber` | `0.3.23` | 2026-08-20 | CLI `RUST_LOG` formatting |
 | Serialization | `serde` | `1.0.229` | 2026-07-18 | Derive + core |
 | JSON | `serde_json` | `1.0.157` | 2026-12-07 | KAT vectors & RPC payloads |
 | Property testing | `proptest` | `1.12.0` | 2026-10-10 | `[dev-dependencies]` |
 
 ## Architectural Note for Milestone M5 (`blst` / `commonware-consensus 2026.11.0`)
 
-During dependency verification on `2026-12-08`, `commonware-consensus 2026.11.0` was found to declare a non-optional dependency on `commonware-cryptography ^2026.11.0` with feature `bls12381`, which enables optional `blst ^0.3.16` inside `commonware-cryptography`. Meanwhile, `blst` is banned in `deny.toml` per Centrium hard constraints.
+`commonware-consensus 2026.11.0` unconditionally activates `commonware-cryptography/bls12381` (which pulls `blst ^0.3.16`), even when using Commonware's `ed25519` scheme (M5) or a custom post-quantum scheme (M6).
 
-- **Impact on M0–M4:** None. `commonware-consensus` is not yet wired into any crate's `[dependencies]`, so `blst` is absent from `Cargo.lock` and `deny.toml` stays strict.
-- **Decision required before M5:** Either patch/fork `commonware-consensus` to remove the `bls12381` feature flag on `commonware-cryptography`, or introduce an explicit documented exemption for the transitive unused `blst` edge while banning its usage in `centrium-*` crates.
+- **Resolution adopted (M5.1):** Keep `blst` strictly banned in `deny.toml` for all crates except the single unavoidable upstream wrapper `wrappers = ["commonware-cryptography"]`, and actively enforce **zero BLS12-381 / `blst` usage** inside all `centrium-*` crates via:
+  1. GitHub Actions manifest check (`.github/workflows/ci.yml`), and
+  2. Unit test `no_centrium_crate_uses_bls12381_or_blst` in `crates/centrium-consensus/src/lib.rs` scanning every crate manifest and non-test Rust source file.

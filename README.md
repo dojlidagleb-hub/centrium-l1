@@ -18,7 +18,8 @@ Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
 - **Milestone M2 (`centrium-types`, Complete):** `Hash32`, `AccountId`, `Lane`, `merkle_root`, `AccountPolicy`, `Account`, `Pending`, `Tx` / `TxKind` (all 7 `$CRX v3` kinds) / `TxSignature` / `SignedTx`, `BlockHeader`, and `Block` with bounded `commonware-codec 2026.11.0` serialization, `proptest` round-trip and garbage-byte suites, and `decode_tx` fuzz target (6M+ runs with 0 panics).
 - **Milestone M3 (`centrium-state`, Complete):** Persistent `redb 5.0.1` ledger (`accounts`, `contacts`, `pending`, `meta`), binary SHA-256 Merkle `state_root`, 6-bucket genesis (`TOTAL_SUPPLY`), deterministic `$CRX v3` state machine (`begin_block`, `apply_tx`, `end_block`, `execute_block`) with Undo Window (`Pending`/`CancelPending`), `Freeze`/`Unfreeze` (SLH-DSA + 60-block cooldown), `RotateKey`, `sunset_algs` (`MigrateToSelf`), Lane ordering, scenario tests, 1,000-sequence supply-invariant `proptest`, and `apply_tx` fuzz target (454k+ runs with 0 panics).
 - **Milestone M4 (`centrium-consensus` block builder + `centrium-node` mempool, Complete):** O(1) `(sender, nonce)` and `tx_hash` mempool deduplication before signature verification, `Ed25519 -> ML-DSA-65` ordered checks, per-sender/size limits, authenticated `Lane 0` preemption, deterministic `build_block` / `verify_block` enforcing `Lane 0` before `Lane 1` and reserving `>= 5%` gas and `>= 128 KiB` exclusively for `Lane 0`.
-- **Milestones M5–M8 (Not yet implemented):** Simplex BFT networking/storage, hybrid PQ consensus scheme & SLH checkpoints, `centrium-rpc` / `crx-wallet`, and final Zero-Bug Gate are pending.
+- **Milestone M5 (`centrium-consensus` Simplex Stage 1 + `centrium-node` P2P, Complete):** Pipelined unfinalized overlay execution (`begin_block_with_base` / `build_block_with_base`), persistent `redb` `BlockStore`, Simplex `Automaton`/`CertifiableAutomaton`/`Relay`/`Reporter` + generic `spawn_simplex_node` (Stage 1 on built-in `ed25519::Scheme`), deterministic 4-node simulator gate (`simplex_cluster_sim`: 10,000 blocks at `1,000 ms` avg virtual cadence with mixed `$CRX` txs + byte-for-byte identical `state_root`, 1-node-down liveness + rejoin catch-up, 2-nodes-down halt + recovery), and live 4-node TCP `centrium-node` cluster (`genesis.json` + `scripts/local_cluster.sh`).
+- **Milestones M6–M8 (Not yet implemented):** Hybrid PQ consensus `Scheme` + `SlhCheckpoint` + 14-day unbond, `centrium-rpc` / `crx-wallet`, and final Zero-Bug Gate are pending.
 
 ## Honest Scope Notice (v0.1 Core)
 
@@ -44,7 +45,13 @@ Run checks inside the container without installing Rust or WSL locally:
 .\scripts\dev.ps1 cargo build --workspace
 .\scripts\dev.ps1 cargo test --workspace
 .\scripts\dev.ps1 cargo clippy --workspace --all-targets -- -D warnings
-.\scripts\dev.ps1 cargo deny check
+.\scripts\dev.ps1 cargo deny --locked check
+```
+
+Run the 4-node local TCP cluster (`scripts/local_cluster.sh`) inside the container:
+
+```powershell
+.\scripts\dev.ps1 bash ./scripts/local_cluster.sh --target-height 5
 ```
 
 Run the fuzz targets (`cargo-fuzz` + nightly):
