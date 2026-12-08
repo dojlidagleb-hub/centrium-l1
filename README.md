@@ -1,0 +1,44 @@
+# Centrium L1 (`$CRX`) — Core v0.1
+
+Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
+
+## Workspace Layout (6 Crates)
+
+- `crates/centrium-crypto`: Wire v3.1.1 prehash, chained `Ed25519 + ML-DSA-65`, `SLH-DSA-SHA2-192s`, KAT vectors.
+- `crates/centrium-types`: Transactions, blocks, headers, accounts, canonical `commonware-codec` serialization.
+- `crates/centrium-state`: `$CRX v3` state machine, Merkle `state_root`, `redb` persistence.
+- `crates/centrium-consensus`: `commonware-consensus::simplex` integration, Lane 0 preemption, `SLH-DSA` checkpoints.
+- `crates/centrium-node`: Node binary (`centrium-node`), P2P, mempool, genesis, local cluster harness.
+- `crates/centrium-rpc`: `jsonrpsee` API and CLI wallet (`crx-wallet`).
+
+## Current Status
+
+- **Milestone M0 (Complete):** Reproducible Docker Rust `1.100.1` toolchain, 6-crate workspace scaffold, `deny.toml` banlist (including `pqcrypto-mldsa` per `RUSTSEC-2026-0586`, BLS12-381, DKG, and EVM crates), pinned `Cargo.lock`, `DEPS.md`, and GitHub Actions CI.
+- **Milestones M1–M8 (Not yet implemented):** All crate implementations are currently scaffolds.
+
+## Honest Scope Notice (v0.1 Core)
+
+Per the v0.1 build plan (Parts B.4 and D), the following features are **not implemented** in v0.1:
+
+- KPI-gated team vesting (the 6 genesis buckets are plain accounts in v0.1; KPI vesting is planned for v0.2).
+- EIP-1559 dynamic fee market and USDC gas fee payments (v0.1 uses a fixed `min_base_fee` in `$CRX` that is burned, plus proposer tips).
+- Business accounts without transfer delay, 2-of-3 Blind Guardians recovery flows, and Android UniFFI E2E (v0.2).
+- `OfflineVault` (Tier 3B / Tier 1), `MuleNet`, `FlowGuardEscrow` bridge, native DEX, `PQ-Attest`, `x402`, and shielded privacy pools (v0.3+).
+
+## Development Commands (via Docker `centrium-dev`)
+
+Build the local dev container once:
+
+```powershell
+docker build -f Dockerfile.dev -t centrium-dev .
+```
+
+Run checks inside the container without installing Rust or WSL locally:
+
+```powershell
+.\scripts\dev.ps1 cargo fmt --all -- --check
+.\scripts\dev.ps1 cargo build --workspace
+.\scripts\dev.ps1 cargo test --workspace
+.\scripts\dev.ps1 cargo clippy --workspace --all-targets -- -D warnings
+.\scripts\dev.ps1 cargo deny check
+```
