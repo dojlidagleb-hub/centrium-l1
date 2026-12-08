@@ -54,17 +54,5 @@ centrium-types = { path = "crates/centrium-types" }
 centrium-state = { path = "crates/centrium-state" }
 centrium-consensus = { path = "crates/centrium-consensus" }
 
-[profile.dev.package.ml-dsa]
-opt-level = 3
-
-[profile.dev.package.module-lattice]
-opt-level = 3
-
-[profile.dev.package.slh-dsa]
-opt-level = 3
-
-[profile.dev.package.curve25519-dalek]
-opt-level = 3
-
-[profile.dev.package.sha2]
+[profile.dev.package."*"]
 opt-level = 3
