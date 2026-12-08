@@ -14,7 +14,8 @@ Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
 ## Current Status
 
 - **Milestone M0 (Complete):** Reproducible Docker Rust `1.100.1` toolchain, 6-crate workspace scaffold, `deny.toml` banlist (including `pqcrypto-mldsa` per `RUSTSEC-2026-0586`, BLS12-381, DKG, and EVM crates), pinned `Cargo.lock`, `DEPS.md`, and GitHub Actions CI.
-- **Milestones M1–M8 (Not yet implemented):** All crate implementations are currently scaffolds.
+- **Milestone M1 (`centrium-crypto`, Complete):** Wire v3.1.1 prehash (`CENTRIUM-V3.1.1\0`), chained `Ed25519 (ZIP-215) + ML-DSA-65` (`ctx = ""`, Verify-After-Sign), `SLH-DSA-SHA2-192s`, dedicated `4 MiB` PQ worker pool, Ed25519 small-order/non-canonical registration guard, NIST ACVP & Wycheproof KAT tests, 10,000-message differential `ml-dsa` vs `aws-lc-rs` test, exported `testvectors/centrium_wire_v311.json`, and `verify_chained` fuzz target (10-minute run with 0 panics).
+- **Milestones M2–M8 (Not yet implemented):** `centrium-types`, `centrium-state`, mempool, `centrium-consensus`, `centrium-node`, and `centrium-rpc` are currently scaffolds.
 
 ## Honest Scope Notice (v0.1 Core)
 
@@ -41,4 +42,10 @@ Run checks inside the container without installing Rust or WSL locally:
 .\scripts\dev.ps1 cargo test --workspace
 .\scripts\dev.ps1 cargo clippy --workspace --all-targets -- -D warnings
 .\scripts\dev.ps1 cargo deny check
+```
+
+Run the `verify_chained` fuzz target (`cargo-fuzz` + nightly):
+
+```powershell
+.\scripts\dev.ps1 cargo +nightly fuzz run verify_chained '--' -max_total_time=600 -max_len=16400
 ```
