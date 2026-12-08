@@ -9,9 +9,13 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+commonware-codec = "2026.11.0"
 
 [dependencies.centrium-crypto]
 path = "../crates/centrium-crypto"
+
+[dependencies.centrium-types]
+path = "../crates/centrium-types"
 
 [workspace]
 members = ["."]
@@ -19,6 +23,13 @@ members = ["."]
 [[bin]]
 name = "verify_chained"
 path = "fuzz_targets/verify_chained.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_tx"
+path = "fuzz_targets/decode_tx.rs"
 test = false
 doc = false
 bench = false
