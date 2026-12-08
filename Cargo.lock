@@ -648,17 +648,24 @@ dependencies = [
 name = "centrium-consensus"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "centrium-crypto",
  "centrium-state",
  "centrium-types",
+ "commonware-actor",
  "commonware-codec",
  "commonware-consensus",
  "commonware-cryptography",
  "commonware-p2p",
+ "commonware-parallel",
  "commonware-runtime",
+ "commonware-utils",
+ "futures",
  "proptest",
+ "rand_core 0.10.1",
  "redb",
  "serde",
+ "tracing",
 ]
 
 [[package]]

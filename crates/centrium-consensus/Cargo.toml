@@ -10,16 +10,23 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bytes.workspace = true
 centrium-crypto.workspace = true
 centrium-state.workspace = true
 centrium-types.workspace = true
+commonware-actor.workspace = true
 commonware-codec.workspace = true
 commonware-consensus.workspace = true
 commonware-cryptography.workspace = true
 commonware-p2p.workspace = true
+commonware-parallel.workspace = true
 commonware-runtime.workspace = true
+commonware-utils.workspace = true
+futures.workspace = true
+rand_core.workspace = true
 redb.workspace = true
 serde.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

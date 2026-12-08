@@ -6,6 +6,9 @@ pub mod block_store;
 pub mod builder;
 pub mod error;
 pub mod limits;
+pub mod simplex_app;
+pub mod simplex_runner;
+pub mod wire;
 
 pub use block_store::BlockStore;
 pub use builder::{
@@ -17,6 +20,14 @@ pub use limits::{
     BlockLimits, DEFAULT_MAX_BLOCK_BYTES, DEFAULT_MAX_BLOCK_GAS, LANE0_MIN_BYTE_RESERVE,
     LANE0_MIN_GAS_RESERVE_BPS, tx_gas,
 };
+pub use simplex_app::{
+    CentriumApp, CentriumAppConfig, CentriumMailbox, FinalitySnapshot, NoopTxPool, SharedTxQueue,
+    TxPool,
+};
+pub use simplex_runner::{
+    SimplexNodeConfig, SimplexNodeHandle, spawn_ed25519_simplex_node, spawn_simplex_node,
+};
+pub use wire::{BLOCK_CHANNEL, BlockNetMsg, digest_to_hash32, hash32_to_digest};
 
 /// Returns the crate identifier for workspace smoke verification.
 pub const fn crate_id() -> &'static str {
