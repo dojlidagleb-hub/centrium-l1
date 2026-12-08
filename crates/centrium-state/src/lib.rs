@@ -3,10 +3,13 @@
 //! `$CRX` v3 state machine, Merkle state root, and redb persistence for Centrium L1.
 
 pub mod error;
+pub mod overlay;
 pub mod params;
 pub mod storage;
+pub mod verify;
 
 pub use error::StateError;
+pub use overlay::StateBatch;
 pub use params::{
     ChainParams, DEFAULT_MIN_BASE_FEE, GenesisBucket, GenesisConfig, PENDING_MIN_THRESHOLD,
 };
