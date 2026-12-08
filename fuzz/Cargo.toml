@@ -17,6 +17,9 @@ path = "../crates/centrium-crypto"
 [dependencies.centrium-types]
 path = "../crates/centrium-types"
 
+[dependencies.centrium-state]
+path = "../crates/centrium-state"
+
 [workspace]
 members = ["."]
 
@@ -30,6 +33,13 @@ bench = false
 [[bin]]
 name = "decode_tx"
 path = "fuzz_targets/decode_tx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "apply_tx"
+path = "fuzz_targets/apply_tx.rs"
 test = false
 doc = false
 bench = false
