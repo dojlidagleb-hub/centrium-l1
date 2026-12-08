@@ -1,6 +1,9 @@
 use core::cmp::Reverse;
 use core::fmt;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use centrium_consensus::TxPool;
 
 use centrium_crypto::{
     AlgId, CryptoError, HybridPublicKey, KeyEntry, SlhPublicKey, verify_chained, verify_slh,
@@ -457,6 +460,32 @@ impl Mempool {
             }
         }
         Ok(removed)
+    }
+}
+
+/// Thread-safe handle around [`Mempool`] implementing [`TxPool`] for Simplex consensus.
+#[derive(Debug, Clone, Default)]
+pub struct SharedMempool(pub Arc<Mutex<Mempool>>);
+
+impl SharedMempool {
+    /// Creates an empty thread-safe mempool configured with `config`.
+    pub fn new(config: MempoolConfig) -> Self {
+        Self(Arc::new(Mutex::new(Mempool::new(config))))
+    }
+}
+
+impl TxPool for SharedMempool {
+    fn candidates(&self) -> Vec<SignedTx> {
+        self.0
+            .lock()
+            .map(|guard| guard.candidates())
+            .unwrap_or_default()
+    }
+
+    fn prune_committed(&self, store: &StateStore, committed_hashes: &[Hash32]) {
+        if let Ok(mut guard) = self.0.lock() {
+            let _ = guard.prune_committed(store, committed_hashes);
+        }
     }
 }
 

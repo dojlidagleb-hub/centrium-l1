@@ -14,11 +14,18 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+centrium-consensus.workspace = true
 centrium-crypto.workspace = true
 centrium-state.workspace = true
 centrium-types.workspace = true
 commonware-codec.workspace = true
+commonware-consensus.workspace = true
+commonware-cryptography.workspace = true
+commonware-p2p.workspace = true
+commonware-runtime.workspace = true
+commonware-stream.workspace = true
+commonware-utils.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
-centrium-consensus.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
