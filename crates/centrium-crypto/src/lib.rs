@@ -5,6 +5,8 @@
 pub mod error;
 pub mod hybrid;
 pub mod keys;
+pub mod registration;
+pub mod slh;
 pub mod stack;
 pub mod wire;
 
@@ -15,6 +17,8 @@ pub use keys::{
     MLDSA65_SEED_LEN, MLDSA65_SIG_LEN, PK_HASH_LEN, PK_HASH_TAG_LEN, SLH_PK_LEN, SLH_SIG_LEN,
     pk_hash_hybrid, pk_hash_slh,
 };
+pub use registration::validate_ed25519_registration_key;
+pub use slh::{SLH_SEED_PART_LEN, SlhKeypair, SlhPublicKey, SlhSignature, verify_slh};
 pub use stack::PQ_WORKER_STACK_SIZE;
 pub use wire::{AlgId, CHAIN_PQ_PREFIX, DomainTag, PREHASH_PREFIX, chain_pq_digest, prehash};
 
