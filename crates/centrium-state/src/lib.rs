@@ -2,6 +2,14 @@
 
 //! `$CRX` v3 state machine, Merkle state root, and redb persistence for Centrium L1.
 
+pub mod error;
+pub mod params;
+
+pub use error::StateError;
+pub use params::{
+    ChainParams, DEFAULT_MIN_BASE_FEE, GenesisBucket, GenesisConfig, PENDING_MIN_THRESHOLD,
+};
+
 /// Returns the crate identifier for workspace smoke verification.
 pub const fn crate_id() -> &'static str {
     "centrium-state"
