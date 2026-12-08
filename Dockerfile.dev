@@ -1,0 +1,37 @@
+FROM rust:1.100.1-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    nasm \
+    pkg-config \
+    libssl-dev \
+    clang \
+    curl \
+    ca-certificates \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN rustup component add clippy rustfmt --toolchain 1.100.1 \
+    && rustup toolchain install nightly --profile minimal
+
+ARG CARGO_DENY_VERSION=0.22.3
+RUN set -eux; \
+    url="https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o /tmp/cargo-deny.tar.gz "${url}"; \
+    curl -fsSL -o /tmp/cargo-deny.tar.gz.sha256 "${url}.sha256"; \
+    cd /tmp; \
+    expected="$(awk '{print $1}' cargo-deny.tar.gz.sha256)"; \
+    echo "${expected}  cargo-deny.tar.gz" | sha256sum -c -; \
+    tar -xzf cargo-deny.tar.gz; \
+    mv "cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny" /usr/local/cargo/bin/cargo-deny; \
+    chmod +x /usr/local/cargo/bin/cargo-deny; \
+    rm -rf /tmp/cargo-deny*
+
+RUN cargo install --locked cargo-fuzz --version 0.13.2 \
+    && rm -rf /usr/local/cargo/registry/cache /usr/local/cargo/registry/src
+
+RUN git config --global --add safe.directory /workspace
+
+ENV CARGO_TARGET_DIR=/target
+WORKDIR /workspace
