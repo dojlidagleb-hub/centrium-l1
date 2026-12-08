@@ -4,11 +4,13 @@
 
 pub mod error;
 pub mod params;
+pub mod storage;
 
 pub use error::StateError;
 pub use params::{
     ChainParams, DEFAULT_MIN_BASE_FEE, GenesisBucket, GenesisConfig, PENDING_MIN_THRESHOLD,
 };
+pub use storage::{StateStore, SupplyAudit};
 
 /// Returns the crate identifier for workspace smoke verification.
 pub const fn crate_id() -> &'static str {

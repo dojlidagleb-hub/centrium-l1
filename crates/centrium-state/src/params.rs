@@ -225,7 +225,7 @@ impl GenesisConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use centrium_crypto::{HybridKeypair, SlhKeypair};
 
     use super::*;
