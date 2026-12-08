@@ -3,15 +3,19 @@
 //! Cryptographic primitives, Wire v3.1.1 prehash, hybrid keys, and KAT vectors for Centrium L1.
 
 pub mod error;
+pub mod hybrid;
 pub mod keys;
+pub mod stack;
 pub mod wire;
 
 pub use error::CryptoError;
+pub use hybrid::{ChainedSignature, HybridKeypair, HybridPublicKey, verify_chained};
 pub use keys::{
     CHAINED_SIG_LEN, ED25519_PK_LEN, ED25519_SIG_LEN, KeyEntry, KeyRef, MLDSA65_PK_LEN,
     MLDSA65_SEED_LEN, MLDSA65_SIG_LEN, PK_HASH_LEN, PK_HASH_TAG_LEN, SLH_PK_LEN, SLH_SIG_LEN,
     pk_hash_hybrid, pk_hash_slh,
 };
+pub use stack::PQ_WORKER_STACK_SIZE;
 pub use wire::{AlgId, CHAIN_PQ_PREFIX, DomainTag, PREHASH_PREFIX, chain_pq_digest, prehash};
 
 #[cfg(test)]
