@@ -8,6 +8,7 @@ members = [
     "crates/centrium-node",
     "crates/centrium-rpc",
 ]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +30,8 @@ aws-lc-rs = "1.19.0"
 ed25519-zebra = "5.0.1"
 slh-dsa = "0.2.0"
 sha2 = "0.11.3"
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
 
 # Commonware (single coordinated version 2026.11.0)
 commonware-consensus = "2026.11.0"
@@ -50,3 +53,18 @@ centrium-crypto = { path = "crates/centrium-crypto" }
 centrium-types = { path = "crates/centrium-types" }
 centrium-state = { path = "crates/centrium-state" }
 centrium-consensus = { path = "crates/centrium-consensus" }
+
+[profile.dev.package.ml-dsa]
+opt-level = 3
+
+[profile.dev.package.module-lattice]
+opt-level = 3
+
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

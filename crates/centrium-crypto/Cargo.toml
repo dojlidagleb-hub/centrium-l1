@@ -6,5 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+ed25519-zebra = { workspace = true }
+getrandom = { workspace = true }
+ml-dsa = { workspace = true, features = ["zeroize"] }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
+slh-dsa = { workspace = true, features = ["zeroize"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+aws-lc-rs = { workspace = true }
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

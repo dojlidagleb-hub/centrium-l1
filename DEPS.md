@@ -20,6 +20,8 @@ Verified against `crates.io` on **2026-12-08**.
 | Ed25519 (ZIP-215) | `ed25519-zebra` | `5.0.1` | 2026-12-01 | Single version in `Cargo.lock` |
 | SLH-DSA-SHA2-192s | `slh-dsa` | `0.2.0` | 2026-12-03 | RustCrypto FIPS 205 |
 | Hashing | `sha2` | `0.11.3` | 2026-11-30 | SHA-256 and SHA-512 only |
+| OS CSPRNG | `getrandom` | `0.4.4` | 2026-12-02 | Transitive dep of `ml-dsa`; `sys_rng` feature |
+| Secret zeroization | `zeroize` | `1.9.2` | 2026-11-28 | Transitive dep of `ml-dsa` / `ed25519-zebra` |
 | Consensus | `commonware-consensus` | `2026.11.0` | 2026-11-20 | Coordinated version |
 | P2P networking | `commonware-p2p` | `2026.11.0` | 2026-11-20 | Coordinated version |
 | Runtime | `commonware-runtime` | `2026.11.0` | 2026-11-20 | Coordinated version |
