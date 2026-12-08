@@ -54,6 +54,10 @@ pub enum ConsensusError {
     },
     /// Block limits configuration violates protocol reserve invariants.
     InvalidLimits(String),
+    /// Block persistence or chain metadata error.
+    Storage(String),
+    /// Block store initialization or validation failure.
+    InvalidBlockStore(String),
 }
 
 impl fmt::Display for ConsensusError {
@@ -80,6 +84,8 @@ impl fmt::Display for ConsensusError {
                 write!(f, "Lane1 bytes {got} exceeds non-reserved limit {max}")
             }
             Self::InvalidLimits(msg) => write!(f, "invalid block limits: {msg}"),
+            Self::Storage(msg) => write!(f, "block storage error: {msg}"),
+            Self::InvalidBlockStore(msg) => write!(f, "invalid block store state: {msg}"),
         }
     }
 }
@@ -89,5 +95,35 @@ impl std::error::Error for ConsensusError {}
 impl From<StateError> for ConsensusError {
     fn from(err: StateError) -> Self {
         Self::State(err)
+    }
+}
+
+impl From<redb::DatabaseError> for ConsensusError {
+    fn from(err: redb::DatabaseError) -> Self {
+        Self::Storage(err.to_string())
+    }
+}
+
+impl From<redb::TransactionError> for ConsensusError {
+    fn from(err: redb::TransactionError) -> Self {
+        Self::Storage(err.to_string())
+    }
+}
+
+impl From<redb::TableError> for ConsensusError {
+    fn from(err: redb::TableError) -> Self {
+        Self::Storage(err.to_string())
+    }
+}
+
+impl From<redb::StorageError> for ConsensusError {
+    fn from(err: redb::StorageError) -> Self {
+        Self::Storage(err.to_string())
+    }
+}
+
+impl From<redb::CommitError> for ConsensusError {
+    fn from(err: redb::CommitError) -> Self {
+        Self::Storage(err.to_string())
     }
 }

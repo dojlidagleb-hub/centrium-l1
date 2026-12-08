@@ -3,16 +3,14 @@ use centrium_types::{
     Account, AccountId, Block, Hash32, Lane, MAX_TXS_PER_BLOCK, Pending, SignedTx, Tx, TxKind,
     TxSignature,
 };
-use commonware_codec::{Copying, DecodeExt};
-use redb::{ReadTransaction, ReadableDatabase, ReadableTable};
+use redb::{ReadTransaction, ReadableDatabase};
 
 use crate::error::StateError;
-use crate::overlay::StateBatch;
-use crate::params::{ChainParams, PENDING_MIN_THRESHOLD};
-use crate::storage::{
-    META_BURNED, META_HEIGHT, META_LAST_TIMESTAMP_MS, PENDING_TABLE, StateStore, SupplyAudit,
-    read_chain_params_from_txn, read_meta_u64,
+use crate::overlay::{
+    StateBatch, list_merged_pendings, read_overlay_chain_params, read_overlay_meta_u64,
 };
+use crate::params::{ChainParams, PENDING_MIN_THRESHOLD};
+use crate::storage::{META_BURNED, META_HEIGHT, META_LAST_TIMESTAMP_MS, StateStore, SupplyAudit};
 use crate::verify::{
     validate_policy_for_registration, verify_create_account_pop, verify_guardian_signatures,
     verify_hot_signature, verify_recovery_signature,
@@ -124,6 +122,7 @@ pub struct BlockExecution {
     seen_lane1: bool,
     matured_pending: Vec<Hash32>,
     receipts: Vec<TxReceipt>,
+    base: StateBatch,
     batch: StateBatch,
 }
 
@@ -135,17 +134,24 @@ impl BlockExecution {
 
     /// Reads an account through the in-progress block overlay.
     pub fn get_account(&self, id: &AccountId) -> Result<Option<Account>, StateError> {
-        self.batch.get_account(&self.read_txn, id)
+        self.batch
+            .get_account_with_base(&self.base, &self.read_txn, id)
     }
 
     /// Reads a pending transfer through the in-progress block overlay.
     pub fn get_pending(&self, id: &Hash32) -> Result<Option<Pending>, StateError> {
-        self.batch.get_pending(&self.read_txn, id)
+        self.batch
+            .get_pending_with_base(&self.base, &self.read_txn, id)
     }
 
     /// Verifies the `$CRX` supply invariant on the in-progress block state.
     pub fn verify_supply_invariant(&self) -> Result<SupplyAudit, StateError> {
-        self.batch.verify_supply_invariant(&self.read_txn)
+        if self.base.is_empty() {
+            return self.batch.verify_supply_invariant(&self.read_txn);
+        }
+        let mut effective = self.base.clone();
+        effective.apply_batch(&self.batch);
+        effective.verify_supply_invariant(&self.read_txn)
     }
 
     /// Validates and atomically applies a single [`SignedTx`] to this block overlay.
@@ -172,7 +178,7 @@ impl BlockExecution {
 
         let mut sender = self
             .batch
-            .get_account(&self.read_txn, &tx.sender)?
+            .get_account_with_base(&self.base, &self.read_txn, &tx.sender)?
             .ok_or(StateError::AccountNotFound(tx.sender))?;
         if tx.nonce != sender.nonce {
             return Err(StateError::InvalidNonce {
@@ -227,7 +233,7 @@ impl BlockExecution {
         if proposer_tip > 0 {
             let mut proposer_acc = self
                 .batch
-                .get_account(&self.read_txn, &self.proposer)?
+                .get_account_with_base(&self.base, &self.read_txn, &self.proposer)?
                 .ok_or(StateError::AccountNotFound(self.proposer))?;
             proposer_acc.balance = proposer_acc
                 .balance
@@ -254,8 +260,17 @@ impl BlockExecution {
 
     /// Finalizes the block and computes the canonical post-block `state_root`.
     pub fn end_block(self) -> Result<BlockOutcome, StateError> {
-        let state_root = self.batch.compute_state_root(&self.read_txn)?;
-        let _ = self.batch.verify_supply_invariant(&self.read_txn)?;
+        let state_root = if self.base.is_empty() {
+            let root = self.batch.compute_state_root(&self.read_txn)?;
+            let _ = self.batch.verify_supply_invariant(&self.read_txn)?;
+            root
+        } else {
+            let mut effective = self.base;
+            effective.apply_batch(&self.batch);
+            let root = effective.compute_state_root(&self.read_txn)?;
+            let _ = effective.verify_supply_invariant(&self.read_txn)?;
+            root
+        };
         drop(self.read_txn);
         Ok(BlockOutcome {
             height: self.height,
@@ -290,7 +305,11 @@ impl BlockExecution {
         }
 
         let new_id = AccountId::from_policy(policy);
-        if self.batch.get_account(&self.read_txn, &new_id)?.is_some() {
+        if self
+            .batch
+            .get_account_with_base(&self.base, &self.read_txn, &new_id)?
+            .is_some()
+        {
             return Err(StateError::AccountAlreadyExists(new_id));
         }
 
@@ -341,13 +360,19 @@ impl BlockExecution {
             });
         }
 
-        if self.batch.get_account(&self.read_txn, &to)?.is_none() {
+        if self
+            .batch
+            .get_account_with_base(&self.base, &self.read_txn, &to)?
+            .is_none()
+        {
             return Err(StateError::AccountNotFound(to));
         }
 
         verify_hot_signature(&sender.policy.hot, tx, sig)?;
 
-        let is_contact = self.batch.has_contact(&self.read_txn, &tx.sender, &to)?;
+        let is_contact =
+            self.batch
+                .has_contact_with_base(&self.base, &self.read_txn, &tx.sender, &to)?;
         let threshold = PENDING_MIN_THRESHOLD.max(sender.balance / 10);
 
         if !is_contact && amount > threshold {
@@ -358,7 +383,7 @@ impl BlockExecution {
             let pending_id = Pending::compute_id(&tx_hash);
             if self
                 .batch
-                .get_pending(&self.read_txn, &pending_id)?
+                .get_pending_with_base(&self.base, &self.read_txn, &pending_id)?
                 .is_some()
             {
                 return Err(StateError::PendingAlreadyExists(pending_id));
@@ -397,7 +422,7 @@ impl BlockExecution {
 
         let mut recipient = self
             .batch
-            .get_account(&self.read_txn, &to)?
+            .get_account_with_base(&self.base, &self.read_txn, &to)?
             .ok_or(StateError::AccountNotFound(to))?;
         recipient.balance = recipient
             .balance
@@ -422,7 +447,7 @@ impl BlockExecution {
     ) -> Result<TxEffect, StateError> {
         let pending = self
             .batch
-            .get_pending(&self.read_txn, &pending_id)?
+            .get_pending_with_base(&self.base, &self.read_txn, &pending_id)?
             .ok_or(StateError::PendingNotFound(pending_id))?;
 
         if pending.from != tx.sender {
@@ -642,7 +667,8 @@ impl BlockExecution {
         match sig {
             TxSignature::Guardians(approvals) => {
                 verify_guardian_signatures(policy, tx, approvals, &self.params, |guardian_id| {
-                    self.batch.get_account(&self.read_txn, guardian_id)
+                    self.batch
+                        .get_account_with_base(&self.base, &self.read_txn, guardian_id)
                 })
             }
             _ => verify_hot_signature(&policy.hot, tx, sig),
@@ -651,23 +677,30 @@ impl BlockExecution {
 }
 
 impl StateStore {
-    /// Begins executing block `(height, timestamp_ms)` and matures all `Pending` transfers with `release_h <= height`.
+    /// Begins executing block `(height, timestamp_ms)` against committed state and matures all `Pending` transfers with `release_h <= height`.
     pub fn begin_block(
         &self,
         height: u64,
         timestamp_ms: u64,
         proposer: AccountId,
     ) -> Result<BlockExecution, StateError> {
+        self.begin_block_with_base(&StateBatch::default(), height, timestamp_ms, proposer)
+    }
+
+    /// Begins executing block `(height, timestamp_ms)` on top of an unfinalized `base` overlay.
+    pub fn begin_block_with_base(
+        &self,
+        base: &StateBatch,
+        height: u64,
+        timestamp_ms: u64,
+        proposer: AccountId,
+    ) -> Result<BlockExecution, StateError> {
         let read_txn = self.db.begin_read()?;
-        let params = read_chain_params_from_txn(&read_txn)?;
-        let (current_height, last_timestamp_ms, burned) = {
-            let meta = read_txn.open_table(super::storage::META_TABLE)?;
-            (
-                read_meta_u64(&meta, META_HEIGHT)?,
-                read_meta_u64(&meta, META_LAST_TIMESTAMP_MS)?,
-                read_meta_u64(&meta, META_BURNED)?,
-            )
-        };
+        let params = read_overlay_chain_params(&read_txn, base)?;
+        let current_height = read_overlay_meta_u64(&read_txn, &base.meta, META_HEIGHT)?;
+        let last_timestamp_ms =
+            read_overlay_meta_u64(&read_txn, &base.meta, META_LAST_TIMESTAMP_MS)?;
+        let burned = read_overlay_meta_u64(&read_txn, &base.meta, META_BURNED)?;
 
         let expected_height = current_height
             .checked_add(1)
@@ -686,28 +719,25 @@ impl StateStore {
         }
 
         let mut batch = StateBatch::default();
-        if batch.get_account(&read_txn, &proposer)?.is_none() {
+        if batch
+            .get_account_with_base(base, &read_txn, &proposer)?
+            .is_none()
+        {
             return Err(StateError::AccountNotFound(proposer));
         }
         batch.set_meta_u64(META_HEIGHT, height);
         batch.set_meta_u64(META_LAST_TIMESTAMP_MS, timestamp_ms);
 
-        let mut matured_list = Vec::new();
-        {
-            let pending_tbl = read_txn.open_table(PENDING_TABLE)?;
-            for entry in pending_tbl.iter()? {
-                let (_, val) = entry?;
-                let pending = Pending::decode(Copying(val.value()))?;
-                if pending.release_h <= height {
-                    matured_list.push(pending);
-                }
-            }
-        }
+        let all_pendings = list_merged_pendings(&read_txn, base)?;
+        let matured_list: Vec<Pending> = all_pendings
+            .into_iter()
+            .filter(|pending| pending.release_h <= height)
+            .collect();
 
         let mut matured_pending = Vec::with_capacity(matured_list.len());
         for pending in matured_list {
             let mut from_acc = batch
-                .get_account(&read_txn, &pending.from)?
+                .get_account_with_base(base, &read_txn, &pending.from)?
                 .ok_or(StateError::AccountNotFound(pending.from))?;
             if from_acc.locked < pending.amount {
                 return Err(StateError::InsufficientLocked {
@@ -719,7 +749,7 @@ impl StateStore {
             batch.put_account(&pending.from, &from_acc);
 
             let mut to_acc = batch
-                .get_account(&read_txn, &pending.to)?
+                .get_account_with_base(base, &read_txn, &pending.to)?
                 .ok_or(StateError::AccountNotFound(pending.to))?;
             to_acc.balance = to_acc
                 .balance
@@ -742,6 +772,7 @@ impl StateStore {
             seen_lane1: false,
             matured_pending,
             receipts: Vec::new(),
+            base: base.clone(),
             batch,
         })
     }
@@ -760,6 +791,15 @@ impl StateStore {
 
     /// Executes and validates a complete candidate [`Block`] without committing it to disk.
     pub fn execute_block(&self, block: &Block) -> Result<BlockOutcome, StateError> {
+        self.execute_block_with_base(&StateBatch::default(), block)
+    }
+
+    /// Executes and validates a candidate [`Block`] on top of an unfinalized `base` overlay.
+    pub fn execute_block_with_base(
+        &self,
+        base: &StateBatch,
+        block: &Block,
+    ) -> Result<BlockOutcome, StateError> {
         if block.txs.len() > MAX_TXS_PER_BLOCK {
             return Err(StateError::BlockTooManyTxs {
                 max: MAX_TXS_PER_BLOCK,
@@ -775,7 +815,8 @@ impl StateStore {
             });
         }
 
-        let mut exec = self.begin_block(
+        let mut exec = self.begin_block_with_base(
+            base,
             block.header.height,
             block.header.timestamp_ms,
             block.header.proposer,
@@ -792,5 +833,164 @@ impl StateStore {
             });
         }
         Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use centrium_crypto::{AlgId, HybridKeypair, SlhKeypair};
+    use centrium_types::{AccountPolicy, ONE_CRX};
+
+    use super::*;
+    use crate::params::GenesisConfig;
+
+    fn mk_hybrid(seed: u8) -> HybridKeypair {
+        let mut s_ed = [0u8; 32];
+        s_ed[0] = seed;
+        let mut s_pq = [0u8; 32];
+        s_pq[0] = seed.wrapping_add(100);
+        HybridKeypair::from_seeds(s_ed, s_pq).expect("hybrid")
+    }
+
+    fn mk_policy(seed: u8) -> (HybridKeypair, AccountPolicy) {
+        let kp = mk_hybrid(seed);
+        let rec = *SlhKeypair::from_seeds(
+            [seed; 24],
+            [seed.wrapping_add(1); 24],
+            [seed.wrapping_add(2); 24],
+        )
+        .expect("slh")
+        .public_key();
+        let policy =
+            AccountPolicy::new(kp.public_key().to_key_entry(), rec, Vec::new(), 0).expect("policy");
+        (kp, policy)
+    }
+
+    fn sign_hot(kp: &HybridKeypair, tx: Tx) -> SignedTx {
+        let pk_hash = kp.public_key().to_key_entry().pk_hash().expect("pk_hash");
+        let prehash = tx
+            .signing_prehash(AlgId::HybridEd25519MlDsa65, &pk_hash)
+            .expect("prehash");
+        let sig = kp.sign_chained_deterministic(&prehash).expect("sign");
+        SignedTx {
+            tx,
+            signature: TxSignature::Hot(sig),
+        }
+    }
+
+    #[test]
+    fn pipelined_base_overlay_matches_sequential_disk_commits() {
+        let (kp0, p0) = mk_policy(1);
+        let (_, p1) = mk_policy(2);
+        let (_, p2) = mk_policy(3);
+        let (_, p3) = mk_policy(4);
+        let (_, p4) = mk_policy(5);
+        let (_, p5) = mk_policy(6);
+
+        let a0 = AccountId::from_policy(&p0);
+        let a1 = AccountId::from_policy(&p1);
+        let a2 = AccountId::from_policy(&p2);
+
+        let chain_id = 17;
+        let params = ChainParams::default_for_chain(chain_id);
+        let genesis = GenesisConfig::v01_six_buckets(
+            params.clone(),
+            1_700_000_000_000,
+            [p0, p1, p2, p3, p4, p5],
+        );
+        let store = StateStore::in_memory().expect("store");
+        store.init_genesis(&genesis).expect("genesis");
+
+        // Block 1: instant transfer + large non-contact Pending transfer with fee tip to a1.
+        let instant_tx = sign_hot(
+            &kp0,
+            Tx {
+                chain_id,
+                sender: a0,
+                nonce: 0,
+                fee: params.min_base_fee + 500,
+                kind: TxKind::Transfer {
+                    to: a2,
+                    amount: 5 * ONE_CRX,
+                },
+            },
+        );
+        let pending_tx = sign_hot(
+            &kp0,
+            Tx {
+                chain_id,
+                sender: a0,
+                nonce: 1,
+                fee: params.min_base_fee + 250,
+                kind: TxKind::Transfer {
+                    to: a2,
+                    amount: 50_000_000 * ONE_CRX,
+                },
+            },
+        );
+        // Note: second transfer to a2 IS a contact now because block 1 instant_tx added (a0, a2)!
+        // Use a1 instead so pending_tx enters Pending.
+        let _ = pending_tx;
+        let pending_to_a1 = sign_hot(
+            &kp0,
+            Tx {
+                chain_id,
+                sender: a0,
+                nonce: 1,
+                fee: params.min_base_fee + 250,
+                kind: TxKind::Transfer {
+                    to: a1,
+                    amount: 50_000_000 * ONE_CRX,
+                },
+            },
+        );
+        let pending_id = Pending::compute_id(&pending_to_a1.tx_hash());
+
+        let mut exec1 = store
+            .begin_block(1, 1_700_000_001_000, a1)
+            .expect("begin 1");
+        exec1.apply_tx(&instant_tx).expect("tx1");
+        exec1.apply_tx(&pending_to_a1).expect("tx2");
+        let outcome1 = exec1.end_block().expect("end 1");
+
+        // Block 2 built speculatively ON TOP of outcome1.batch BEFORE outcome1 commits to redb:
+        // CancelPending in Lane0 + Transfer in Lane1 spending newly refunded balance.
+        let cancel_tx = sign_hot(
+            &kp0,
+            Tx {
+                chain_id,
+                sender: a0,
+                nonce: 2,
+                fee: params.min_base_fee,
+                kind: TxKind::CancelPending { pending_id },
+            },
+        );
+        let follow_tx = sign_hot(
+            &kp0,
+            Tx {
+                chain_id,
+                sender: a0,
+                nonce: 3,
+                fee: params.min_base_fee + 100,
+                kind: TxKind::Transfer {
+                    to: a2,
+                    amount: 2 * ONE_CRX,
+                },
+            },
+        );
+        let mut exec2 = store
+            .begin_block_with_base(&outcome1.batch, 2, 1_700_000_002_000, a2)
+            .expect("begin 2 pipelined");
+        exec2.apply_tx(&cancel_tx).expect("cancel");
+        exec2.apply_tx(&follow_tx).expect("follow");
+        let outcome2 = exec2.end_block().expect("end 2 pipelined");
+
+        // Now commit outcome1 and outcome2 in order and verify exact byte-for-byte state_root!
+        let r1 = store.commit_block(&outcome1).expect("commit 1");
+        assert_eq!(r1, outcome1.state_root);
+        let r2 = store.commit_block(&outcome2).expect("commit 2");
+        assert_eq!(r2, outcome2.state_root);
+        store.verify_supply_invariant().expect("supply invariant");
+        assert!(store.get_pending(&pending_id).expect("pending").is_none());
     }
 }

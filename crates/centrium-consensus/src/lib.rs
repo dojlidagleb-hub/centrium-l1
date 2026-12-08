@@ -2,11 +2,16 @@
 
 //! Simplex consensus integration, Lane 0 preemption, and SLH-DSA checkpoints for Centrium L1.
 
+pub mod block_store;
 pub mod builder;
 pub mod error;
 pub mod limits;
 
-pub use builder::{BuiltBlock, VerifiedBlock, build_block, verify_block};
+pub use block_store::BlockStore;
+pub use builder::{
+    BuiltBlock, VerifiedBlock, build_block, build_block_with_base, verify_block,
+    verify_block_with_base,
+};
 pub use error::ConsensusError;
 pub use limits::{
     BlockLimits, DEFAULT_MAX_BLOCK_BYTES, DEFAULT_MAX_BLOCK_GAS, LANE0_MIN_BYTE_RESERVE,

@@ -657,6 +657,7 @@ dependencies = [
  "commonware-p2p",
  "commonware-runtime",
  "proptest",
+ "redb",
  "serde",
 ]
 

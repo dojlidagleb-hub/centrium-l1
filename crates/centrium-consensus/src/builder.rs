@@ -1,7 +1,7 @@
 use core::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use centrium_state::{BlockExecution, BlockOutcome, StateStore};
+use centrium_state::{BlockExecution, BlockOutcome, StateBatch, StateStore};
 use centrium_types::{
     AccountId, Block, BlockHeader, Hash32, Lane, MAX_TXS_PER_BLOCK, SignedTx, merkle_root,
 };
@@ -80,7 +80,7 @@ struct LaneAccounting {
     lane1_count: usize,
 }
 
-/// Builds a deterministic block with strict `Lane0` preemption and reserve enforcement.
+/// Builds a deterministic block against committed state with strict `Lane0` preemption.
 pub fn build_block(
     store: &StateStore,
     parent: Hash32,
@@ -90,8 +90,32 @@ pub fn build_block(
     candidates: &[SignedTx],
     limits: &BlockLimits,
 ) -> Result<BuiltBlock, ConsensusError> {
+    build_block_with_base(
+        store,
+        &StateBatch::default(),
+        parent,
+        height,
+        timestamp_ms,
+        proposer,
+        candidates,
+        limits,
+    )
+}
+
+/// Builds a deterministic block on top of an unfinalized `base` state overlay.
+#[allow(clippy::too_many_arguments)]
+pub fn build_block_with_base(
+    store: &StateStore,
+    base: &StateBatch,
+    parent: Hash32,
+    height: u64,
+    timestamp_ms: u64,
+    proposer: AccountId,
+    candidates: &[SignedTx],
+    limits: &BlockLimits,
+) -> Result<BuiltBlock, ConsensusError> {
     limits.validate()?;
-    let mut exec = store.begin_block(height, timestamp_ms, proposer)?;
+    let mut exec = store.begin_block_with_base(base, height, timestamp_ms, proposer)?;
 
     let mut seen_hashes = BTreeSet::new();
     let mut lane0_by_sender: BTreeMap<AccountId, Vec<CandidateItem>> = BTreeMap::new();
@@ -157,6 +181,23 @@ pub fn build_block(
 /// Verifies lane ordering, reserve limits, `tx_root`, zero-revert execution, and `state_root`.
 pub fn verify_block(
     store: &StateStore,
+    block: &Block,
+    expected_parent: Hash32,
+    limits: &BlockLimits,
+) -> Result<VerifiedBlock, ConsensusError> {
+    verify_block_with_base(
+        store,
+        &StateBatch::default(),
+        block,
+        expected_parent,
+        limits,
+    )
+}
+
+/// Verifies a block on top of an unfinalized `base` state overlay.
+pub fn verify_block_with_base(
+    store: &StateStore,
+    base: &StateBatch,
     block: &Block,
     expected_parent: Hash32,
     limits: &BlockLimits,
@@ -257,7 +298,7 @@ pub fn verify_block(
         }
     }
 
-    let outcome = store.execute_block(block)?;
+    let outcome = store.execute_block_with_base(base, block)?;
     Ok(VerifiedBlock {
         outcome,
         lane0_count,

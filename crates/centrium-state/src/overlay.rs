@@ -5,9 +5,12 @@ use commonware_codec::{Copying, DecodeExt, Encode};
 use redb::{ReadTransaction, ReadableTable, TableDefinition};
 
 use crate::error::StateError;
+use crate::params::ChainParams;
 use crate::storage::{
-    ACCOUNTS_TABLE, CONTACTS_TABLE, META_BURNED, META_TABLE, PENDING_TABLE, StateStore,
-    SupplyAudit, contact_key, decode_u64_meta, read_meta_u64, state_leaf_hash,
+    ACCOUNTS_TABLE, CONTACTS_TABLE, META_BURNED, META_CHAIN_ID, META_CREATE_DEPOSIT,
+    META_MIN_BASE_FEE, META_SUNSET_ALGS, META_TABLE, META_UNDO_BLOCKS, META_UNFREEZE_COOLDOWN,
+    PENDING_TABLE, StateStore, SupplyAudit, contact_key, decode_sunset_algs, decode_u64_meta,
+    read_meta_u64, state_leaf_hash,
 };
 
 /// Deterministic in-memory state delta batch applied atomically to `redb`.
@@ -24,6 +27,51 @@ pub struct StateBatch {
 }
 
 impl StateBatch {
+    /// Returns `true` when this batch stages no table modifications.
+    pub fn is_empty(&self) -> bool {
+        self.accounts.is_empty()
+            && self.contacts.is_empty()
+            && self.pending.is_empty()
+            && self.meta.is_empty()
+    }
+
+    /// Merges all staged deltas from `other` on top of `self`.
+    pub fn apply_batch(&mut self, other: &Self) {
+        for (k, v) in &other.accounts {
+            self.accounts.insert(k.clone(), v.clone());
+        }
+        for (k, v) in &other.contacts {
+            self.contacts.insert(k.clone(), v.clone());
+        }
+        for (k, v) in &other.pending {
+            self.pending.insert(k.clone(), v.clone());
+        }
+        for (k, v) in &other.meta {
+            self.meta.insert(k.clone(), v.clone());
+        }
+    }
+
+    /// Reads an account through `self`, then `base`, falling back to `read_txn`.
+    pub fn get_account_with_base(
+        &self,
+        base: &Self,
+        read_txn: &ReadTransaction,
+        id: &AccountId,
+    ) -> Result<Option<Account>, StateError> {
+        let key = id.as_bytes().as_slice();
+        if let Some(entry) = resolve_overlay_bytes(&self.accounts, &base.accounts, key) {
+            return match entry {
+                Some(bytes) => Ok(Some(Account::decode(Copying(bytes))?)),
+                None => Ok(None),
+            };
+        }
+        let table = read_txn.open_table(ACCOUNTS_TABLE)?;
+        match table.get(key)? {
+            Some(guard) => Ok(Some(Account::decode(Copying(guard.value()))?)),
+            None => Ok(None),
+        }
+    }
+
     /// Reads an account through the overlay first, falling back to `read_txn`.
     pub fn get_account(
         &self,
@@ -50,6 +98,22 @@ impl StateBatch {
             .insert(id.as_bytes().to_vec(), Some(account.encode().to_vec()));
     }
 
+    /// Checks directed contact `(from, to)` through `self`, then `base`, then `read_txn`.
+    pub fn has_contact_with_base(
+        &self,
+        base: &Self,
+        read_txn: &ReadTransaction,
+        from: &AccountId,
+        to: &AccountId,
+    ) -> Result<bool, StateError> {
+        let key = contact_key(from, to);
+        if let Some(entry) = resolve_overlay_bytes(&self.contacts, &base.contacts, key.as_slice()) {
+            return Ok(entry.is_some());
+        }
+        let table = read_txn.open_table(CONTACTS_TABLE)?;
+        Ok(table.get(key.as_slice())?.is_some())
+    }
+
     /// Checks directed contact `(from, to)` through the overlay first, then `read_txn`.
     pub fn has_contact(
         &self,
@@ -69,6 +133,27 @@ impl StateBatch {
     pub fn insert_contact(&mut self, from: &AccountId, to: &AccountId) {
         let key = contact_key(from, to);
         self.contacts.insert(key.to_vec(), Some(vec![1u8]));
+    }
+
+    /// Reads a pending transfer through `self`, then `base`, then `read_txn`.
+    pub fn get_pending_with_base(
+        &self,
+        base: &Self,
+        read_txn: &ReadTransaction,
+        id: &Hash32,
+    ) -> Result<Option<Pending>, StateError> {
+        let key = id.as_bytes().as_slice();
+        if let Some(entry) = resolve_overlay_bytes(&self.pending, &base.pending, key) {
+            return match entry {
+                Some(bytes) => Ok(Some(Pending::decode(Copying(bytes))?)),
+                None => Ok(None),
+            };
+        }
+        let table = read_txn.open_table(PENDING_TABLE)?;
+        match table.get(key)? {
+            Some(guard) => Ok(Some(Pending::decode(Copying(guard.value()))?)),
+            None => Ok(None),
+        }
     }
 
     /// Reads a pending transfer through the overlay first, then `read_txn`.
@@ -195,7 +280,18 @@ impl StateBatch {
     }
 }
 
-fn read_overlay_meta_u64(
+fn resolve_overlay_bytes<'a>(
+    top: &'a BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    base: &'a BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    key: &[u8],
+) -> Option<Option<&'a [u8]>> {
+    if let Some(entry) = top.get(key) {
+        return Some(entry.as_deref());
+    }
+    base.get(key).map(|entry| entry.as_deref())
+}
+
+pub(crate) fn read_overlay_meta_u64(
     read_txn: &ReadTransaction,
     delta: &BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     key: &[u8],
@@ -206,6 +302,48 @@ fn read_overlay_meta_u64(
     }
     let meta = read_txn.open_table(META_TABLE)?;
     read_meta_u64(&meta, key)
+}
+
+pub(crate) fn read_overlay_chain_params(
+    read_txn: &ReadTransaction,
+    base: &StateBatch,
+) -> Result<ChainParams, StateError> {
+    let chain_id = read_overlay_meta_u64(read_txn, &base.meta, META_CHAIN_ID)?;
+    let min_base_fee = read_overlay_meta_u64(read_txn, &base.meta, META_MIN_BASE_FEE)?;
+    let undo_blocks = read_overlay_meta_u64(read_txn, &base.meta, META_UNDO_BLOCKS)?;
+    let create_account_deposit = read_overlay_meta_u64(read_txn, &base.meta, META_CREATE_DEPOSIT)?;
+    let unfreeze_cooldown_blocks =
+        read_overlay_meta_u64(read_txn, &base.meta, META_UNFREEZE_COOLDOWN)?;
+    let sunset_bytes = if let Some(entry) = base.meta.get(META_SUNSET_ALGS) {
+        entry.clone().ok_or(StateError::NotInitialized)?
+    } else {
+        let meta = read_txn.open_table(META_TABLE)?;
+        meta.get(META_SUNSET_ALGS)?
+            .ok_or(StateError::NotInitialized)?
+            .value()
+            .to_vec()
+    };
+    let sunset_algs = decode_sunset_algs(&sunset_bytes)?;
+    Ok(ChainParams {
+        chain_id,
+        min_base_fee,
+        undo_blocks,
+        create_account_deposit,
+        unfreeze_cooldown_blocks,
+        sunset_algs,
+    })
+}
+
+pub(crate) fn list_merged_pendings(
+    read_txn: &ReadTransaction,
+    base: &StateBatch,
+) -> Result<Vec<Pending>, StateError> {
+    let merged = merge_table(read_txn, PENDING_TABLE, &base.pending)?;
+    let mut out = Vec::with_capacity(merged.len());
+    for val in merged.values() {
+        out.push(Pending::decode(Copying(val.as_slice()))?);
+    }
+    Ok(out)
 }
 
 fn merge_table(
