@@ -28,6 +28,7 @@ Verified against `crates.io` on **2026-12-08**.
 | Canonical codecs | `commonware-codec` | `2026.11.0` | 2026-11-20 | Coordinated version |
 | Cryptography traits | `commonware-cryptography` | `2026.11.0` | 2026-11-20 | Coordinated version |
 | Embedded storage | `redb` | `5.0.1` | 2026-12-02 | State and block persistence |
+| Byte buffers | `bytes` | `1.12.1` | 2026-08-01 | Codec buffer trait (`commonware-codec`) |
 | JSON-RPC | `jsonrpsee` | `0.26.2` | 2026-11-18 | RPC server/client |
 | Async runtime | `tokio` | `1.54.1` | 2026-10-21 | Async runtime |
 | Serialization | `serde` | `1.0.229` | 2026-07-18 | Derive + core |
