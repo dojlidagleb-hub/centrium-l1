@@ -2,6 +2,10 @@
 
 //! Centrium L1 node runtime, mempool, P2P networking, and genesis wiring.
 
+pub mod mempool;
+
+pub use mempool::{InsertOutcome, Mempool, MempoolConfig, MempoolError, MempoolStats};
+
 /// Returns the crate identifier for workspace smoke verification.
 pub const fn crate_id() -> &'static str {
     "centrium-node"

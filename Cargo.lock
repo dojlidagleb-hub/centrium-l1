@@ -511,6 +511,14 @@ dependencies = [
 [[package]]
 name = "centrium-node"
 version = "0.1.0"
+dependencies = [
+ "centrium-consensus",
+ "centrium-crypto",
+ "centrium-state",
+ "centrium-types",
+ "commonware-codec",
+ "serde",
+]
 
 [[package]]
 name = "centrium-rpc"

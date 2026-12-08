@@ -12,3 +12,11 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+centrium-consensus.workspace = true
+centrium-crypto.workspace = true
+centrium-state.workspace = true
+centrium-types.workspace = true
+commonware-codec.workspace = true
+serde.workspace = true
