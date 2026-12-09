@@ -58,6 +58,8 @@ pub enum ConsensusError {
     Storage(String),
     /// Block store initialization or validation failure.
     InvalidBlockStore(String),
+    /// Consensus signing scheme initialization or key registration failure.
+    InvalidScheme(String),
 }
 
 impl fmt::Display for ConsensusError {
@@ -86,6 +88,7 @@ impl fmt::Display for ConsensusError {
             Self::InvalidLimits(msg) => write!(f, "invalid block limits: {msg}"),
             Self::Storage(msg) => write!(f, "block storage error: {msg}"),
             Self::InvalidBlockStore(msg) => write!(f, "invalid block store state: {msg}"),
+            Self::InvalidScheme(msg) => write!(f, "invalid consensus scheme: {msg}"),
         }
     }
 }

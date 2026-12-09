@@ -11,7 +11,9 @@ pub mod stack;
 pub mod wire;
 
 pub use error::CryptoError;
-pub use hybrid::{ChainedSignature, HybridKeypair, HybridPublicKey, verify_chained};
+pub use hybrid::{
+    ChainedSignature, HybridKeypair, HybridPublicKey, PreparedHybridPublicKey, verify_chained,
+};
 pub use keys::{
     CHAINED_SIG_LEN, ED25519_PK_LEN, ED25519_SIG_LEN, KeyEntry, KeyRef, MLDSA65_PK_LEN,
     MLDSA65_SEED_LEN, MLDSA65_SIG_LEN, PK_HASH_LEN, PK_HASH_TAG_LEN, SLH_PK_LEN, SLH_SIG_LEN,

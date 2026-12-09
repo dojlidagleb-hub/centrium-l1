@@ -6,6 +6,7 @@ pub mod block_store;
 pub mod builder;
 pub mod error;
 pub mod limits;
+pub mod pq_scheme;
 pub mod simplex_app;
 pub mod simplex_runner;
 pub mod wire;
@@ -19,6 +20,10 @@ pub use error::ConsensusError;
 pub use limits::{
     BlockLimits, DEFAULT_MAX_BLOCK_BYTES, DEFAULT_MAX_BLOCK_GAS, LANE0_MIN_BYTE_RESERVE,
     LANE0_MIN_GAS_RESERVE_BPS, tx_gas,
+};
+pub use pq_scheme::{
+    HybridCertificate, HybridVoteScheme, HybridVoteSignature, VoteAdmission, VoteGate,
+    VoteVerifySnapshot, vote_prehash,
 };
 pub use simplex_app::{
     CentriumApp, CentriumAppConfig, CentriumMailbox, FinalitySnapshot, NoopTxPool, SharedTxQueue,

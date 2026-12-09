@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use core::fmt;
+use std::sync::Arc;
 
 use ed25519_zebra::{Signature as EdSignature, SigningKey as EdSigningKey, VerificationKey};
 use ml_dsa::{
@@ -155,10 +156,138 @@ impl ChainedSignature {
     }
 }
 
+/// Pre-expanded [`HybridPublicKey`] caching `pk_hash`, parsed Ed25519 VK, and expanded ML-DSA-65 VK.
+#[derive(Clone)]
+pub struct PreparedHybridPublicKey {
+    public_key: HybridPublicKey,
+    pk_hash: [u8; PK_HASH_LEN],
+    ed_vk: VerificationKey,
+    mldsa_vk: Arc<VerifyingKey<MlDsa65>>,
+}
+
+impl fmt::Debug for PreparedHybridPublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedHybridPublicKey")
+            .field("public_key", &self.public_key)
+            .field("pk_hash", &self.pk_hash)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedHybridPublicKey {
+    /// Parses and pre-expands `public_key` on the dedicated `4 MiB` PQ worker stack.
+    pub fn new(public_key: HybridPublicKey) -> Result<Self, CryptoError> {
+        let ed_vk = VerificationKey::try_from(*public_key.pk_ed())
+            .map_err(|_| CryptoError::InvalidEd25519PublicKey)?;
+        let pk_hash = public_key.pk_hash()?;
+        let pk_mldsa = public_key.pk_mldsa().to_vec();
+
+        let mldsa_vk =
+            run_on_pq_stack(move || -> Result<Arc<VerifyingKey<MlDsa65>>, CryptoError> {
+                let enc_vk = EncodedVerifyingKey::<MlDsa65>::try_from(pk_mldsa.as_slice())
+                    .map_err(|_| CryptoError::InvalidMlDsaPublicKey)?;
+                Ok(Arc::new(VerifyingKey::<MlDsa65>::decode(&enc_vk)))
+            })??;
+
+        Ok(Self {
+            public_key,
+            pk_hash,
+            ed_vk,
+            mldsa_vk,
+        })
+    }
+
+    /// Returns the underlying [`HybridPublicKey`].
+    pub const fn public_key(&self) -> &HybridPublicKey {
+        &self.public_key
+    }
+
+    /// Returns the precomputed Wire v3.1.1 `pk_hash`.
+    pub const fn pk_hash(&self) -> &[u8; PK_HASH_LEN] {
+        &self.pk_hash
+    }
+
+    /// Verifies `sig` over `m_prime` checking ZIP-215 Ed25519 first, then cached ML-DSA-65 (`ctx = ""`).
+    pub fn verify_chained(
+        &self,
+        m_prime: &[u8; 64],
+        sig: &ChainedSignature,
+    ) -> Result<(), CryptoError> {
+        let ed_sig = EdSignature::from(*sig.sig_ed());
+        self.ed_vk
+            .verify(&ed_sig, m_prime)
+            .map_err(|_| CryptoError::InvalidEd25519Signature)?;
+
+        if sig.sig_pq().len() != MLDSA65_SIG_LEN {
+            return Err(CryptoError::InvalidMlDsaSignature);
+        }
+
+        let m_pq = chain_pq_digest(m_prime, sig.sig_ed());
+        let mldsa_vk = Arc::clone(&self.mldsa_vk);
+        let sig_pq = sig.sig_pq().to_vec();
+
+        run_on_pq_stack(move || -> Result<(), CryptoError> {
+            let pq_sig = MlDsaSignature::<MlDsa65>::try_from(sig_pq.as_slice())
+                .map_err(|_| CryptoError::InvalidMlDsaSignature)?;
+            if mldsa_vk.verify_with_context(&m_pq, &[], &pq_sig) {
+                Ok(())
+            } else {
+                Err(CryptoError::InvalidMlDsaSignature)
+            }
+        })?
+    }
+
+    /// Verifies a batch of `(key, m_prime, sig)`: all Ed25519 checks run first, then valid ML-DSA-65 items
+    /// execute inside a single `4 MiB` PQ worker dispatch.
+    pub fn verify_chained_batch(
+        items: &[(&Self, [u8; 64], &ChainedSignature)],
+    ) -> Result<Vec<Result<(), CryptoError>>, CryptoError> {
+        type PqBatchJob = (usize, Arc<VerifyingKey<MlDsa65>>, [u8; 64], Vec<u8>);
+        let mut results = Vec::with_capacity(items.len());
+        let mut pq_jobs: Vec<PqBatchJob> = Vec::with_capacity(items.len());
+
+        for (idx, &(pk, m_prime, sig)) in items.iter().enumerate() {
+            let ed_sig = EdSignature::from(*sig.sig_ed());
+            if pk.ed_vk.verify(&ed_sig, &m_prime).is_err() {
+                results.push(Err(CryptoError::InvalidEd25519Signature));
+                continue;
+            }
+            if sig.sig_pq().len() != MLDSA65_SIG_LEN {
+                results.push(Err(CryptoError::InvalidMlDsaSignature));
+                continue;
+            }
+            let m_pq = chain_pq_digest(&m_prime, sig.sig_ed());
+            results.push(Ok(()));
+            pq_jobs.push((idx, Arc::clone(&pk.mldsa_vk), m_pq, sig.sig_pq().to_vec()));
+        }
+
+        if pq_jobs.is_empty() {
+            return Ok(results);
+        }
+
+        let pq_outcomes = run_on_pq_stack(move || {
+            let mut checked = Vec::with_capacity(pq_jobs.len());
+            for (idx, vk, m_pq, sig_pq) in pq_jobs {
+                let ok = MlDsaSignature::<MlDsa65>::try_from(sig_pq.as_slice())
+                    .is_ok_and(|pq_sig| vk.verify_with_context(&m_pq, &[], &pq_sig));
+                checked.push((idx, ok));
+            }
+            checked
+        })?;
+
+        for (idx, ok) in pq_outcomes {
+            if !ok {
+                results[idx] = Err(CryptoError::InvalidMlDsaSignature);
+            }
+        }
+        Ok(results)
+    }
+}
+
 /// Hybrid `Ed25519 + ML-DSA-65` keypair (`alg_id = 0x01`).
 pub struct HybridKeypair {
     ed_sk: EdSigningKey,
-    mldsa_seed: Zeroizing<[u8; MLDSA65_SEED_LEN]>,
+    mldsa_sk: Arc<SigningKey<MlDsa65>>,
     public_key: HybridPublicKey,
 }
 
@@ -195,17 +324,17 @@ impl HybridKeypair {
         let pk_ed: [u8; ED25519_PK_LEN] = ed_sk.verification_key().into();
         let mldsa_seed_copy = Zeroizing::new(mldsa_seed);
 
-        let pk_mldsa = run_on_pq_stack(move || {
+        let (pk_mldsa, mldsa_sk) = run_on_pq_stack(move || {
             let seed_arr = Seed::from(*mldsa_seed_copy);
             let sk = SigningKey::<MlDsa65>::from_seed(&seed_arr);
-            let vk = sk.verifying_key();
-            vk.encode().as_slice().to_vec()
+            let vk = sk.verifying_key().encode().as_slice().to_vec();
+            (vk, Arc::new(sk))
         })?;
 
         let public_key = HybridPublicKey::new(pk_ed, pk_mldsa)?;
         Ok(Self {
             ed_sk,
-            mldsa_seed: Zeroizing::new(mldsa_seed),
+            mldsa_sk,
             public_key,
         })
     }
@@ -235,11 +364,9 @@ impl HybridKeypair {
     ) -> Result<ChainedSignature, CryptoError> {
         let sig_ed: [u8; ED25519_SIG_LEN] = self.ed_sk.sign(m_prime).into();
         let m_pq = chain_pq_digest(m_prime, &sig_ed);
-        let seed_copy = Zeroizing::new(*self.mldsa_seed);
+        let sk = Arc::clone(&self.mldsa_sk);
 
         let sig_pq = run_on_pq_stack(move || -> Result<Vec<u8>, CryptoError> {
-            let seed_arr = Seed::from(*seed_copy);
-            let sk = SigningKey::<MlDsa65>::from_seed(&seed_arr);
             let sig = if randomized {
                 let mut rng = getrandom::SysRng;
                 sk.expanded_key()
@@ -250,14 +377,20 @@ impl HybridKeypair {
                     .sign_deterministic(&m_pq, &[])
                     .map_err(|_| CryptoError::SigningFailed)?
             };
+            if !sk.verifying_key().verify_with_context(&m_pq, &[], &sig) {
+                return Err(CryptoError::SigningFailed);
+            }
             Ok(sig.encode().as_slice().to_vec())
         })??;
 
-        let chained = ChainedSignature::new(sig_ed, sig_pq)?;
-        // Verify-After-Sign invariant (Blueprint §3.2)
-        verify_chained(&self.public_key, m_prime, &chained)
+        let ed_vk = VerificationKey::try_from(*self.public_key.pk_ed())
             .map_err(|_| CryptoError::SigningFailed)?;
-        Ok(chained)
+        let ed_sig = EdSignature::from(sig_ed);
+        ed_vk
+            .verify(&ed_sig, m_prime)
+            .map_err(|_| CryptoError::SigningFailed)?;
+
+        ChainedSignature::new(sig_ed, sig_pq)
     }
 }
 
