@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use centrium_crypto::{HybridKeypair, HybridPublicKey, SlhKeypair, SlhPublicKey};
 use centrium_state::StateStore;
-use centrium_types::{AccountId, Hash32};
+use centrium_types::{AccountId, Hash32, SignedTx};
 use commonware_consensus::simplex::config::{Config as SimplexConfig, SkipBudget, SkipPolicy};
 use commonware_consensus::simplex::scheme::{self, ed25519 as simplex_ed25519};
 use commonware_consensus::simplex::{Engine, ForwardPolicy, elector};
@@ -18,7 +18,7 @@ use commonware_parallel::Sequential;
 use commonware_runtime::buffer::paged::CacheRef;
 use commonware_runtime::{Clock, Handle, Metrics, Spawner, Storage};
 use commonware_utils::NonZeroDuration;
-use commonware_utils::channel::watch;
+use commonware_utils::channel::{mpsc, watch};
 use commonware_utils::ordered::Set;
 use rand_core::CryptoRng;
 
@@ -101,6 +101,8 @@ pub struct SimplexNodeHandle {
     pub finality_rx: watch::Receiver<FinalitySnapshot>,
     /// Snapshot at engine startup.
     pub initial_snapshot: FinalitySnapshot,
+    /// Outbound transaction gossip channel broadcasted on `BLOCK_CHANNEL`.
+    pub tx_broadcaster: mpsc::UnboundedSender<SignedTx>,
 }
 
 /// Spawns [`CentriumApp`] and Commonware Simplex [`Engine`] for any [`scheme::Scheme`].
@@ -223,6 +225,7 @@ where
         app_cfg,
         fault_extractor,
     )?;
+    let tx_broadcaster = app.tx_broadcaster();
     let app_handle = app.start();
 
     let engine_cfg = SimplexConfig {
@@ -264,6 +267,7 @@ where
         engine_handle,
         finality_rx,
         initial_snapshot,
+        tx_broadcaster,
     })
 }
 

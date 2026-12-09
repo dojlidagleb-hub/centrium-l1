@@ -1,5 +1,5 @@
 use bytes::BufMut;
-use centrium_types::{Block, Hash32};
+use centrium_types::{Block, Hash32, SignedTx};
 use commonware_codec::{
     Buf, DecodeExt, EncodeSize, Error as CodecError, FixedSize, Read, ReadExt, Write,
 };
@@ -9,7 +9,8 @@ use crate::checkpoint::{
     MAX_CHECKPOINT_SIGNERS, SlhCheckpoint, SlhCheckpointBody, SlhCheckpointSignature,
 };
 
-/// Dedicated `commonware-p2p` channel carrying full blocks, missing-block requests, and SLH checkpoints.
+/// Dedicated `commonware-p2p` channel carrying full blocks, missing-block requests,
+/// SLH checkpoints, and gossiped transactions.
 ///
 /// Channels `0`, `1`, and `2` are reserved for Simplex votes, certificates, and resolver.
 pub const BLOCK_CHANNEL: commonware_p2p::Channel = 3;
@@ -18,6 +19,7 @@ const TAG_BLOCK_ANNOUNCE: u8 = 0x01;
 const TAG_BLOCK_REQUEST_BY_HASH: u8 = 0x02;
 const TAG_SLH_CHECKPOINT_PARTIAL: u8 = 0x03;
 const TAG_SLH_CHECKPOINT: u8 = 0x04;
+const TAG_TX_GOSSIP: u8 = 0x05;
 
 /// Converts a 32-byte Centrium [`Hash32`] into a Commonware `Sha256` digest.
 pub const fn hash32_to_digest(hash: Hash32) -> Sha256Digest {
@@ -45,6 +47,8 @@ pub enum BlockNetMsg {
     },
     /// Completed `2f+1` `SLH-DSA-SHA2-192s` finality checkpoint certificate.
     SlhCheckpoint(SlhCheckpoint),
+    /// Gossiped signed transaction submitted via local RPC for cluster-wide mempool inclusion.
+    TxGossip(SignedTx),
 }
 
 impl BlockNetMsg {
@@ -64,6 +68,7 @@ impl EncodeSize for BlockNetMsg {
                     body.encode_size() + signature.encode_size()
                 }
                 Self::SlhCheckpoint(checkpoint) => checkpoint.encode_size(),
+                Self::TxGossip(tx) => tx.encode_size(),
             }
     }
 }
@@ -88,6 +93,10 @@ impl Write for BlockNetMsg {
                 TAG_SLH_CHECKPOINT.write(buf);
                 checkpoint.write(buf);
             }
+            Self::TxGossip(tx) => {
+                TAG_TX_GOSSIP.write(buf);
+                tx.write(buf);
+            }
         }
     }
 }
@@ -108,6 +117,7 @@ impl Read for BlockNetMsg {
                 buf,
                 &MAX_CHECKPOINT_SIGNERS,
             )?)),
+            TAG_TX_GOSSIP => Ok(Self::TxGossip(SignedTx::read(buf)?)),
             other => Err(CodecError::InvalidEnum(other)),
         }
     }
@@ -198,6 +208,31 @@ mod tests {
         assert_eq!(
             BlockNetMsg::decode_bytes(enc_ckpt.as_ref()).expect("decode ckpt"),
             ckpt_msg
+        );
+
+        let tx_kp =
+            centrium_crypto::HybridKeypair::from_seeds([0x07; 32], [0x08; 32]).expect("tx keypair");
+        let tx = centrium_types::Tx {
+            chain_id: 7,
+            sender: AccountId([0x11; 32]),
+            nonce: 0,
+            fee: 1_000_000,
+            kind: centrium_types::TxKind::Freeze {
+                account: AccountId([0x11; 32]),
+            },
+        };
+        let sig = tx_kp
+            .sign_chained_deterministic(&[0xaa; 64])
+            .expect("tx sig");
+        let gossip_msg = BlockNetMsg::TxGossip(SignedTx {
+            tx,
+            signature: centrium_types::TxSignature::Hot(sig),
+        });
+        let enc_gossip = gossip_msg.encode();
+        assert_eq!(enc_gossip.len(), gossip_msg.encode_size());
+        assert_eq!(
+            BlockNetMsg::decode_bytes(enc_gossip.as_ref()).expect("decode gossip"),
+            gossip_msg
         );
     }
 }

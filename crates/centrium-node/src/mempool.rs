@@ -472,6 +472,18 @@ impl SharedMempool {
     pub fn new(config: MempoolConfig) -> Self {
         Self(Arc::new(Mutex::new(Mempool::new(config))))
     }
+
+    /// Validates and inserts `signed_tx` into the shared mempool.
+    pub fn insert(
+        &self,
+        signed_tx: SignedTx,
+        store: &StateStore,
+    ) -> Result<InsertOutcome, MempoolError> {
+        let mut guard = self.0.lock().map_err(|_| {
+            MempoolError::State(StateError::Codec("mempool mutex poisoned".to_owned()))
+        })?;
+        guard.insert(signed_tx, store)
+    }
 }
 
 impl TxPool for SharedMempool {
@@ -486,6 +498,10 @@ impl TxPool for SharedMempool {
         if let Ok(mut guard) = self.0.lock() {
             let _ = guard.prune_committed(store, committed_hashes);
         }
+    }
+
+    fn insert_remote(&self, store: &StateStore, stx: SignedTx) {
+        let _ = self.insert(stx, store);
     }
 }
 

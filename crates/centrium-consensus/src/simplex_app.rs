@@ -42,6 +42,9 @@ pub trait TxPool: Clone + Send + Sync + 'static {
 
     /// Removes committed and now-stale transactions after committing a block.
     fn prune_committed(&self, store: &StateStore, committed_hashes: &[Hash32]);
+
+    /// Admits a transaction received via P2P gossip from another validator.
+    fn insert_remote(&self, _store: &StateStore, _stx: SignedTx) {}
 }
 
 /// Empty transaction pool useful for consensus-only tests.
@@ -413,6 +416,8 @@ where
     block_tx: Snd,
     block_rx: Rcv,
     cmd_rx: mpsc::UnboundedReceiver<AppCommand<P>>,
+    tx_gossip_tx: mpsc::UnboundedSender<SignedTx>,
+    tx_gossip_rx: mpsc::UnboundedReceiver<SignedTx>,
     finality_tx: watch::Sender<FinalitySnapshot>,
     config: CentriumAppConfig,
     valid_proposers: BTreeSet<AccountId>,
@@ -543,6 +548,7 @@ where
             completed_checkpoints.insert(h);
         }
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (tx_gossip_tx, tx_gossip_rx) = mpsc::unbounded_channel();
         let (finality_tx, finality_rx) = watch::channel(initial_snapshot);
         let mailbox = CentriumMailbox {
             sender: cmd_tx,
@@ -558,6 +564,8 @@ where
             block_tx: block_net.0,
             block_rx: block_net.1,
             cmd_rx,
+            tx_gossip_tx,
+            tx_gossip_rx,
             finality_tx,
             config,
             valid_proposers,
@@ -580,6 +588,11 @@ where
         Ok((app, mailbox, finality_rx, initial_snapshot))
     }
 
+    /// Returns an unbounded sender for gossiping newly submitted transactions to peers.
+    pub fn tx_broadcaster(&self) -> mpsc::UnboundedSender<SignedTx> {
+        self.tx_gossip_tx.clone()
+    }
+
     /// Spawns the [`CentriumApp`] event loop on the Commonware runtime.
     pub fn start(mut self) -> Handle<()> {
         spawn_cell!(self.context, self.run())
@@ -588,6 +601,7 @@ where
     async fn run(mut self) {
         enum LoopEvent<P: PublicKey, Err> {
             Cmd(Option<AppCommand<P>>),
+            GossipTx(Option<Box<SignedTx>>),
             Net(Result<(P, IoBuf), Err>),
             ProposeTimer,
             SyncTimer,
@@ -629,12 +643,14 @@ where
 
             let event = {
                 let mut cmd_fut = std::pin::pin!(self.cmd_rx.recv().fuse());
+                let mut gossip_fut = std::pin::pin!(self.tx_gossip_rx.recv().fuse());
                 let mut recv_fut = std::pin::pin!(self.block_rx.recv().fuse());
                 let mut sync_fut = sync_retry_timer.as_mut().fuse();
                 let mut prop_fut = propose_timer.as_mut().fuse();
 
                 futures::select! {
                     maybe_cmd = cmd_fut => LoopEvent::Cmd(maybe_cmd),
+                    maybe_tx = gossip_fut => LoopEvent::GossipTx(maybe_tx.map(Box::new)),
                     recv_res = recv_fut => LoopEvent::Net(recv_res),
                     _ = prop_fut => LoopEvent::ProposeTimer,
                     _ = sync_fut => LoopEvent::SyncTimer,
@@ -644,6 +660,11 @@ where
             match event {
                 LoopEvent::Cmd(Some(cmd)) => self.handle_command(cmd),
                 LoopEvent::Cmd(None) => break,
+                LoopEvent::GossipTx(Some(stx)) => {
+                    let encoded = BlockNetMsg::TxGossip(*stx).encode();
+                    let _ = self.block_tx.send(Recipients::All, encoded, false);
+                }
+                LoopEvent::GossipTx(None) => {}
                 LoopEvent::Net(Ok((peer, buf))) => {
                     self.handle_network_msg(peer, buf.as_ref());
                 }
@@ -793,6 +814,11 @@ where
             }
             BlockNetMsg::SlhCheckpoint(checkpoint) => {
                 self.handle_slh_checkpoint(checkpoint);
+            }
+            BlockNetMsg::TxGossip(stx) => {
+                if let Ok(st) = self.store.lock() {
+                    self.tx_pool.insert_remote(&st, stx);
+                }
             }
         }
     }
