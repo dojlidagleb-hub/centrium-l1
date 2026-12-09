@@ -1147,9 +1147,7 @@ where
                         break;
                     }
 
-                    if !blk.txs.is_empty()
-                        && let Ok(st) = self.store.lock()
-                    {
+                    if let Ok(st) = self.store.lock() {
                         let hashes: Vec<Hash32> = blk.txs.iter().map(SignedTx::tx_hash).collect();
                         self.tx_pool.prune_committed(&st, &hashes);
                     }

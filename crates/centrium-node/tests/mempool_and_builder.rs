@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use centrium_consensus::{BlockLimits, build_block, verify_block};
 use centrium_crypto::{AlgId, ChainedSignature, CryptoError, HybridKeypair, SlhKeypair};
 use centrium_node::{Mempool, MempoolConfig, MempoolError};
-use centrium_state::{ChainParams, DEFAULT_MIN_BASE_FEE, GenesisConfig, StateStore};
+use centrium_state::{ChainParams, DEFAULT_MIN_BASE_FEE, GenesisConfig, StateError, StateStore};
 use centrium_types::{
     AccountId, AccountPolicy, Hash32, ONE_CRX, SignedTx, TOTAL_SUPPLY, Tx, TxKind, TxSignature,
 };
@@ -71,6 +71,43 @@ fn sign_hot(tx: &Tx, kp: &HybridKeypair) -> SignedTx {
         tx: tx.clone(),
         signature: TxSignature::Hot(sig),
     }
+}
+
+fn sign_recovery(tx: &Tx, kp: &SlhKeypair) -> SignedTx {
+    let pk_hash = kp.public_key().pk_hash().expect("pk_hash");
+    let prehash = tx
+        .signing_prehash(AlgId::SlhDsaSha2_192s, &pk_hash)
+        .expect("prehash");
+    let sig = kp.sign_deterministic(&prehash).expect("sign slh");
+    SignedTx {
+        tx: tx.clone(),
+        signature: TxSignature::Recovery(sig),
+    }
+}
+
+fn commit_txs(
+    store: &StateStore,
+    parent: Hash32,
+    height: u64,
+    txs: Vec<SignedTx>,
+    expected_included: usize,
+) -> Hash32 {
+    let f = fixture();
+    let built = build_block(
+        store,
+        parent,
+        height,
+        GENESIS_TS + height * 1_000,
+        f.ids[0],
+        &txs,
+        &BlockLimits::default(),
+    )
+    .expect("build block");
+    assert_eq!(built.block.txs.len(), expected_included);
+    let verified =
+        verify_block(store, &built.block, parent, &BlockLimits::default()).expect("verify block");
+    store.commit_block(&verified.outcome).expect("commit block");
+    built.block.header.block_hash()
 }
 
 fn init_store() -> StateStore {
@@ -446,13 +483,271 @@ fn e2e_mempool_lane0_preemption_block_build_verify_and_prune() {
         u128::from(TOTAL_SUPPLY)
     );
 
-    // 6) Prune committed txs; bob_transfer (nonce=1) remains in pool until removed or expired
+    // 6) Prune committed txs; bob_transfer (nonce=1) is now an unexecutable head tx
+    // because Bob is frozen, so prune_committed evicts it too.
     let committed_hashes: Vec<Hash32> = built.block.txs.iter().map(SignedTx::tx_hash).collect();
     let pruned = pool
         .prune_committed(&store, &committed_hashes)
         .expect("prune");
+    assert_eq!(pruned, 3);
+    assert_eq!(pool.len(), 0);
+    assert!(!pool.contains_hash(&bob_transfer.tx_hash()));
+    assert_eq!(pool.total_bytes(), 0);
+}
+
+#[test]
+fn admission_rejects_transfer_exceeding_balance() {
+    let f = fixture();
+    let store = init_store();
+    let alice = f.ids[5];
+    let bob = f.ids[4];
+    let balance = store
+        .get_account(&alice)
+        .expect("get account")
+        .expect("alice exists")
+        .balance;
+
+    let mut pool = Mempool::default();
+
+    let overspend = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: balance,
+            },
+        },
+        &f.actors[5].0,
+    );
+    assert!(matches!(
+        pool.insert(overspend, &store),
+        Err(MempoolError::State(StateError::InsufficientBalance { .. }))
+    ));
+
+    let overflow = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: u64::MAX,
+            },
+        },
+        &f.actors[5].0,
+    );
+    assert!(matches!(
+        pool.insert(overflow, &store),
+        Err(MempoolError::State(_))
+    ));
+    assert_eq!(pool.stats().sig_verify_attempts, 0);
+    assert!(pool.is_empty());
+
+    // Wallet is NOT bricked: a valid transfer at nonce 0 is admitted cleanly.
+    let valid = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: ONE_CRX,
+            },
+        },
+        &f.actors[5].0,
+    );
+    pool.insert(valid, &store)
+        .expect("valid transfer admitted at nonce 0");
+}
+
+#[test]
+fn admission_rejects_cancel_pending_by_non_owner() {
+    let f = fixture();
+    let store = init_store();
+    let alice = f.ids[5];
+    let bob = f.ids[4];
+    let balance = store
+        .get_account(&alice)
+        .expect("get account")
+        .expect("alice exists")
+        .balance;
+
+    let large_transfer = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: balance / 2,
+            },
+        },
+        &f.actors[5].0,
+    );
+    commit_txs(&store, Hash32::ZERO, 1, vec![large_transfer], 1);
+
+    let pendings = store.list_pendings().expect("list pendings");
+    assert_eq!(pendings.len(), 1);
+    let pending_id = pendings[0].id;
+
+    let mut pool = Mempool::default();
+
+    let bob_cancel = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: bob,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::CancelPending { pending_id },
+        },
+        &f.actors[4].0,
+    );
+    assert!(matches!(
+        pool.insert(bob_cancel, &store),
+        Err(MempoolError::State(StateError::PendingOwnerMismatch { .. }))
+    ));
+
+    let missing_cancel = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: bob,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::CancelPending {
+                pending_id: Hash32::from_bytes([0xAB; 32]),
+            },
+        },
+        &f.actors[4].0,
+    );
+    assert!(matches!(
+        pool.insert(missing_cancel, &store),
+        Err(MempoolError::State(StateError::PendingNotFound(_)))
+    ));
+
+    let alice_cancel = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 1,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::CancelPending { pending_id },
+        },
+        &f.actors[5].0,
+    );
+    pool.insert(alice_cancel, &store)
+        .expect("owner cancel admitted");
+}
+
+#[test]
+fn admission_rejects_freeze_during_unfreeze_cooldown() {
+    let f = fixture();
+    let store = init_store();
+    let alice = f.ids[5];
+
+    let freeze1 = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Freeze { account: alice },
+        },
+        &f.actors[5].0,
+    );
+    let h1 = commit_txs(&store, Hash32::ZERO, 1, vec![freeze1], 1);
+
+    let unfreeze = sign_recovery(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 1,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Unfreeze { account: alice },
+        },
+        &f.actors[5].1,
+    );
+    let _h2 = commit_txs(&store, h1, 2, vec![unfreeze], 1);
+
+    let mut pool = Mempool::default();
+    let freeze2 = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 2,
+            fee: DEFAULT_MIN_BASE_FEE,
+            kind: TxKind::Freeze { account: alice },
+        },
+        &f.actors[5].0,
+    );
+    assert!(matches!(
+        pool.insert(freeze2, &store),
+        Err(MempoolError::State(StateError::FreezeCooldownActive {
+            account,
+            until_height: 62,
+        })) if account == alice
+    ));
+}
+
+#[test]
+fn prune_evicts_head_tx_that_became_unexecutable() {
+    let f = fixture();
+    let store = init_store();
+    let alice = f.ids[5];
+    let bob = f.ids[4];
+    let balance = store
+        .get_account(&alice)
+        .expect("get account")
+        .expect("alice exists")
+        .balance;
+    let fee = DEFAULT_MIN_BASE_FEE;
+
+    let mut pool = Mempool::default();
+
+    let tx0 = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 0,
+            fee,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: balance - fee - 1,
+            },
+        },
+        &f.actors[5].0,
+    );
+    let tx1 = sign_hot(
+        &Tx {
+            chain_id: CHAIN_ID,
+            sender: alice,
+            nonce: 1,
+            fee,
+            kind: TxKind::Transfer {
+                to: bob,
+                amount: ONE_CRX,
+            },
+        },
+        &f.actors[5].0,
+    );
+
+    pool.insert(tx0.clone(), &store).expect("insert tx0");
+    pool.insert(tx1.clone(), &store).expect("insert tx1");
+
+    // Build block from pool candidates: tx0 executes (leaving balance=1), tx1 fails in block builder.
+    let candidates = pool.candidates();
+    commit_txs(&store, Hash32::ZERO, 1, candidates, 1);
+
+    let pruned = pool
+        .prune_committed(&store, &[tx0.tx_hash()])
+        .expect("prune");
     assert_eq!(pruned, 2);
-    assert_eq!(pool.len(), 1);
-    assert!(pool.contains_hash(&bob_transfer.tx_hash()));
-    assert_eq!(pool.total_bytes(), bob_transfer.encode_size());
+    assert!(pool.is_empty());
+    assert!(!pool.contains_hash(&tx1.tx_hash()));
+    assert_eq!(pool.total_bytes(), 0);
 }

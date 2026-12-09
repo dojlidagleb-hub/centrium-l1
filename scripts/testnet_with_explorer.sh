@@ -120,20 +120,41 @@ done
 mkdir -p "$WORK_DIR/wallets"
 "$WALLET_BIN" keygen --out "$WORK_DIR/wallets/faucet.json" --seed 1 >/dev/null
 
+EXPLORER_LOG="$WORK_DIR/explorer.log"
 python3 "$ROOT_DIR/tools/explorer/server.py" \
   --host 0.0.0.0 \
   --port "$EXPLORER_PORT" \
   --rpc-base-port "$RPC_BASE_PORT" \
   --work-dir "$WORK_DIR" \
-  --wallet-bin "$WALLET_BIN" &
+  --wallet-bin "$WALLET_BIN" \
+  >"$EXPLORER_LOG" 2>&1 &
 EXPLORER_PID=$!
 PIDS+=("$EXPLORER_PID")
+
+EXPLORER_DEADLINE=$((SECONDS + 15))
+while true; do
+  if ! kill -0 "$EXPLORER_PID" 2>/dev/null; then
+    echo "Explorer exited unexpectedly before binding port ${EXPLORER_PORT}" >&2
+    cat "$EXPLORER_LOG" >&2 || true
+    exit 1
+  fi
+  if grep -q "EXPLORER_LISTENING" "$EXPLORER_LOG" 2>/dev/null; then
+    break
+  fi
+  if [[ "$SECONDS" -ge "$EXPLORER_DEADLINE" ]]; then
+    echo "Timed out waiting for explorer to bind port ${EXPLORER_PORT}" >&2
+    cat "$EXPLORER_LOG" >&2 || true
+    exit 1
+  fi
+  sleep 0.2
+done
 
 echo "================================================================"
 echo "Centrium L1 Testnet + Web Explorer is RUNNING!"
 echo "  Web UI:  http://127.0.0.1:${EXPLORER_PORT}"
 echo "  RPC URL: http://127.0.0.1:${EXPLORER_PORT}/rpc"
 echo "  WorkDir: ${WORK_DIR}"
+echo "  Log:     ${EXPLORER_LOG}"
 echo "Press Ctrl+C to stop all 4 validators and the explorer."
 echo "================================================================"
 

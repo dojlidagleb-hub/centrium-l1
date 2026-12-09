@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import re
 import signal
@@ -135,13 +136,20 @@ def validate_hex64(value: Any, label: str) -> str:
 
 
 class ExplorerState:
-    def __init__(self, rpc_base_port: int, work_dir: Path, wallet_bin: Path) -> None:
+    def __init__(
+        self,
+        rpc_base_port: int,
+        work_dir: Path,
+        wallet_bin: Path,
+        trusted_proxies: tuple[str, ...] | list[str] = (),
+    ) -> None:
         self.rpc_urls = [f"http://127.0.0.1:{rpc_base_port + i}" for i in range(4)]
         self.work_dir = work_dir
         self.wallets_dir = work_dir / "wallets"
         self.wallets_dir.mkdir(parents=True, exist_ok=True)
         self.faucet_path = self.wallets_dir / "faucet.json"
         self.wallet_bin = wallet_bin
+        self.trusted_proxies: set[str] = {p.strip() for p in trusted_proxies if p.strip()}
         self.op_lock = threading.Lock()
         self.write_limiter = RateLimiter(max_requests=20, window_secs=60.0)
         self.faucet_limiter = RateLimiter(max_requests=3, window_secs=60.0)
@@ -472,10 +480,21 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
             return parsed
 
         def client_ip(self) -> str:
-            forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-            if forwarded:
-                return forwarded[:64]
-            return self.client_address[0]
+            peer = self.client_address[0]
+            if peer not in state.trusted_proxies:
+                return peer
+            raw_xff = self.headers.get("X-Forwarded-For") or ""
+            for part in reversed(raw_xff.split(",")):
+                candidate = part.strip()
+                if not candidate:
+                    continue
+                try:
+                    ipaddress.ip_address(candidate)
+                except ValueError:
+                    continue
+                if candidate not in state.trusted_proxies:
+                    return candidate
+            return peer
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
@@ -606,12 +625,19 @@ def main() -> int:
     parser.add_argument("--rpc-base-port", type=int, default=27600)
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--wallet-bin", required=True)
+    parser.add_argument(
+        "--trusted-proxy",
+        action="append",
+        default=[],
+        help="Trusted reverse-proxy IP allowed to supply X-Forwarded-For (can be repeated)",
+    )
     args = parser.parse_args()
 
     state = ExplorerState(
         rpc_base_port=args.rpc_base_port,
         work_dir=Path(args.work_dir),
         wallet_bin=Path(args.wallet_bin),
+        trusted_proxies=args.trusted_proxy,
     )
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
 

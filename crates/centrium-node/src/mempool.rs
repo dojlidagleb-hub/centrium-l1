@@ -372,7 +372,8 @@ impl Mempool {
             });
         }
 
-        validate_state_preconditions(&signed_tx.tx, &sender_acc, &params, store)?;
+        let next_height = store.height()?.saturating_add(1);
+        validate_state_preconditions(&signed_tx.tx, &sender_acc, &params, next_height, store)?;
 
         // Stage 4: Ed25519 FIRST, ML-DSA-65 SECOND (or SLH recovery).
         self.stats.sig_verify_attempts += 1;
@@ -419,7 +420,8 @@ impl Mempool {
         items.into_iter().map(|(_, tx)| tx.clone()).collect()
     }
 
-    /// Removes committed transactions and any entries whose nonce is now below on-chain `account.nonce`.
+    /// Removes committed transactions, entries whose nonce is below on-chain `account.nonce`,
+    /// and head-nonce entries whose state preconditions fail at the next block height.
     pub fn prune_committed(
         &mut self,
         store: &StateStore,
@@ -432,18 +434,30 @@ impl Mempool {
             }
         }
 
-        let mut cached_nonces: HashMap<AccountId, Option<u64>> = HashMap::new();
+        let params = store.chain_params()?;
+        let next_height = store.height()?.saturating_add(1);
+        let mut cached_accounts: HashMap<AccountId, Option<Account>> = HashMap::new();
         for (hash, entry) in &self.by_hash {
-            let sender = entry.signed_tx.tx.sender;
-            let nonce_opt = if let Some(&cached) = cached_nonces.get(&sender) {
+            if to_remove.contains(hash) {
+                continue;
+            }
+            let tx = &entry.signed_tx.tx;
+            let sender = tx.sender;
+            let acc_opt = if let Some(cached) = cached_accounts.get(&sender) {
                 cached
             } else {
-                let fetched = store.get_account(&sender)?.map(|a| a.nonce);
-                cached_nonces.insert(sender, fetched);
-                fetched
+                let fetched = store.get_account(&sender)?;
+                cached_accounts.entry(sender).or_insert(fetched)
             };
-            match nonce_opt {
-                Some(current_nonce) if entry.signed_tx.tx.nonce < current_nonce => {
+            match acc_opt {
+                Some(acc) if tx.nonce < acc.nonce => {
+                    to_remove.insert(*hash);
+                }
+                Some(acc)
+                    if tx.nonce == acc.nonce
+                        && validate_state_preconditions(tx, acc, &params, next_height, store)
+                            .is_err() =>
+                {
                     to_remove.insert(*hash);
                 }
                 None => {
@@ -505,10 +519,21 @@ impl TxPool for SharedMempool {
     }
 }
 
+fn require_balance(acc: &Account, required: u64) -> Result<(), MempoolError> {
+    if acc.balance < required {
+        return Err(MempoolError::State(StateError::InsufficientBalance {
+            available: acc.balance,
+            required,
+        }));
+    }
+    Ok(())
+}
+
 fn validate_state_preconditions(
     tx: &Tx,
     sender_acc: &Account,
     params: &ChainParams,
+    next_height: u64,
     store: &StateStore,
 ) -> Result<(), MempoolError> {
     let sender_alg = sender_acc.policy.hot.alg_id();
@@ -522,21 +547,35 @@ fn validate_state_preconditions(
         TxKind::CreateAccount { policy, .. } => {
             let new_id = AccountId::from_policy(policy);
             validate_policy_for_registration(policy, &new_id, params, true)?;
-            if tx.nonce == sender_acc.nonce && store.get_account(&new_id)?.is_some() {
-                return Err(MempoolError::State(StateError::AccountAlreadyExists(
-                    new_id,
-                )));
+            if tx.nonce == sender_acc.nonce {
+                let required = tx
+                    .fee
+                    .checked_add(params.create_account_deposit)
+                    .ok_or(MempoolError::State(StateError::ArithmeticOverflow))?;
+                require_balance(sender_acc, required)?;
+                if store.get_account(&new_id)?.is_some() {
+                    return Err(MempoolError::State(StateError::AccountAlreadyExists(
+                        new_id,
+                    )));
+                }
             }
         }
         TxKind::Transfer { to, amount } => {
             if *amount == 0 {
                 return Err(MempoolError::State(StateError::InvalidAmount));
             }
-            if tx.nonce == sender_acc.nonce && sender_acc.frozen {
-                return Err(MempoolError::State(StateError::AccountFrozen(tx.sender)));
-            }
-            if tx.nonce == sender_acc.nonce && store.get_account(to)?.is_none() {
-                return Err(MempoolError::State(StateError::AccountNotFound(*to)));
+            if tx.nonce == sender_acc.nonce {
+                if sender_acc.frozen {
+                    return Err(MempoolError::State(StateError::AccountFrozen(tx.sender)));
+                }
+                let required = tx
+                    .fee
+                    .checked_add(*amount)
+                    .ok_or(MempoolError::State(StateError::ArithmeticOverflow))?;
+                require_balance(sender_acc, required)?;
+                if store.get_account(to)?.is_none() {
+                    return Err(MempoolError::State(StateError::AccountNotFound(*to)));
+                }
             }
         }
         TxKind::Freeze { account } => {
@@ -546,10 +585,24 @@ fn validate_state_preconditions(
                     target: *account,
                 }));
             }
-            if tx.nonce == sender_acc.nonce && sender_acc.frozen {
-                return Err(MempoolError::State(StateError::AccountAlreadyFrozen(
-                    *account,
-                )));
+            if tx.nonce == sender_acc.nonce {
+                if sender_acc.frozen {
+                    return Err(MempoolError::State(StateError::AccountAlreadyFrozen(
+                        *account,
+                    )));
+                }
+                if let Some(unfrozen_at) = sender_acc.unfrozen_at {
+                    let until_height = unfrozen_at
+                        .checked_add(params.unfreeze_cooldown_blocks)
+                        .ok_or(MempoolError::State(StateError::ArithmeticOverflow))?;
+                    if next_height < until_height {
+                        return Err(MempoolError::State(StateError::FreezeCooldownActive {
+                            account: *account,
+                            until_height,
+                        }));
+                    }
+                }
+                require_balance(sender_acc, tx.fee)?;
             }
         }
         TxKind::Unfreeze { account } => {
@@ -559,14 +612,20 @@ fn validate_state_preconditions(
                     target: *account,
                 }));
             }
-            if tx.nonce == sender_acc.nonce && !sender_acc.frozen {
-                return Err(MempoolError::State(StateError::AccountNotFrozen(*account)));
+            if tx.nonce == sender_acc.nonce {
+                if !sender_acc.frozen {
+                    return Err(MempoolError::State(StateError::AccountNotFrozen(*account)));
+                }
+                require_balance(sender_acc, tx.fee)?;
             }
         }
         TxKind::RotateKey { new_hot } => {
             let mut next_policy = sender_acc.policy.clone();
             next_policy.hot = new_hot.clone();
             validate_policy_for_registration(&next_policy, &tx.sender, params, true)?;
+            if tx.nonce == sender_acc.nonce {
+                require_balance(sender_acc, tx.fee)?;
+            }
         }
         TxKind::MigrateToSelf { new_hot } => {
             if !params.is_sunset(sender_alg) {
@@ -577,12 +636,44 @@ fn validate_state_preconditions(
             let mut next_policy = sender_acc.policy.clone();
             next_policy.hot = new_hot.clone();
             validate_policy_for_registration(&next_policy, &tx.sender, params, false)?;
+            if tx.nonce == sender_acc.nonce {
+                require_balance(sender_acc, tx.fee)?;
+            }
         }
         TxKind::CancelPending { pending_id } => {
-            if tx.nonce == sender_acc.nonce && store.get_pending(pending_id)?.is_none() {
-                return Err(MempoolError::State(StateError::PendingNotFound(
-                    *pending_id,
-                )));
+            if tx.nonce == sender_acc.nonce {
+                let pending = store.get_pending(pending_id)?.ok_or(MempoolError::State(
+                    StateError::PendingNotFound(*pending_id),
+                ))?;
+                if pending.from != tx.sender {
+                    return Err(MempoolError::State(StateError::PendingOwnerMismatch {
+                        expected: pending.from,
+                        got: tx.sender,
+                    }));
+                }
+                if next_height >= pending.release_h {
+                    return Err(MempoolError::State(StateError::PendingAlreadyMatured {
+                        id: *pending_id,
+                        release_h: pending.release_h,
+                        current_height: next_height,
+                    }));
+                }
+                if sender_acc.locked < pending.amount {
+                    return Err(MempoolError::State(StateError::InsufficientLocked {
+                        available: sender_acc.locked,
+                        required: pending.amount,
+                    }));
+                }
+                let unlocked_balance = sender_acc
+                    .balance
+                    .checked_add(pending.amount)
+                    .ok_or(MempoolError::State(StateError::ArithmeticOverflow))?;
+                if unlocked_balance < tx.fee {
+                    return Err(MempoolError::State(StateError::InsufficientBalance {
+                        available: unlocked_balance,
+                        required: tx.fee,
+                    }));
+                }
             }
         }
     }
