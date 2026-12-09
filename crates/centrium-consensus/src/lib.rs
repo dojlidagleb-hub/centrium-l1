@@ -4,6 +4,7 @@
 
 pub mod block_store;
 pub mod builder;
+pub mod checkpoint;
 pub mod elector;
 pub mod error;
 pub mod fault_proof;
@@ -11,12 +12,17 @@ pub mod limits;
 pub mod pq_scheme;
 pub mod simplex_app;
 pub mod simplex_runner;
+pub mod staking;
 pub mod wire;
 
 pub use block_store::BlockStore;
 pub use builder::{
     BuiltBlock, VerifiedBlock, build_block, build_block_with_base, verify_block,
     verify_block_with_base,
+};
+pub use checkpoint::{
+    MAX_CHECKPOINT_SIGNERS, SLH_CHECKPOINT_INTERVAL, SlhCheckpoint, SlhCheckpointBody,
+    SlhCheckpointSignature, should_checkpoint,
 };
 pub use elector::{FisherYatesElector, FisherYatesRoundRobin, compute_fisher_yates_permutation};
 pub use error::ConsensusError;
@@ -35,6 +41,10 @@ pub use simplex_app::{
 };
 pub use simplex_runner::{
     SimplexNodeConfig, SimplexNodeHandle, spawn_ed25519_simplex_node, spawn_simplex_node,
+};
+pub use staking::{
+    SlashOutcome, UnbondingEntry, VALIDATOR_MIN_UNBOND_MS, VALIDATOR_MIN_UNBOND_SECS,
+    ValidatorStake, ValidatorStakeRegistry,
 };
 pub use wire::{BLOCK_CHANNEL, BlockNetMsg, digest_to_hash32, hash32_to_digest};
 

@@ -62,6 +62,17 @@ pub enum ConsensusError {
     InvalidScheme(String),
     /// Double-vote / equivocation fault proof validation error.
     InvalidFaultProof(String),
+    /// SLH-DSA checkpoint validation or quorum assembly error.
+    InvalidCheckpoint(String),
+    /// Validator unbonding lock has not yet elapsed (`14` days minimum).
+    UnbondingLockActive {
+        /// Consensus block timestamp (ms) when withdrawal becomes eligible.
+        available_at_ms: u64,
+        /// Current consensus block timestamp (ms).
+        current_ms: u64,
+    },
+    /// Validator stake registry state or parameter error.
+    InvalidRegistry(String),
 }
 
 impl fmt::Display for ConsensusError {
@@ -92,6 +103,15 @@ impl fmt::Display for ConsensusError {
             Self::InvalidBlockStore(msg) => write!(f, "invalid block store state: {msg}"),
             Self::InvalidScheme(msg) => write!(f, "invalid consensus scheme: {msg}"),
             Self::InvalidFaultProof(msg) => write!(f, "invalid fault proof: {msg}"),
+            Self::InvalidCheckpoint(msg) => write!(f, "invalid SLH checkpoint: {msg}"),
+            Self::UnbondingLockActive {
+                available_at_ms,
+                current_ms,
+            } => write!(
+                f,
+                "unbonding lock active until {available_at_ms}ms (current {current_ms}ms)"
+            ),
+            Self::InvalidRegistry(msg) => write!(f, "invalid validator registry operation: {msg}"),
         }
     }
 }
