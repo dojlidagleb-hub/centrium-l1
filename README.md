@@ -1,6 +1,45 @@
-# Centrium L1 (`$CRX`) — Core v0.1
+![Centrium L1 Banner](./docs/assets/banner.png)
 
-Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
+# Centrium L1 (`$CRX`) — Post-Quantum Rust Layer-1 Core (`v0.1`)
+
+[![CI](https://github.com/dojlidagleb-hub/centrium-l1/actions/workflows/ci.yml/badge.svg)](https://github.com/dojlidagleb-hub/centrium-l1/actions/workflows/ci.yml)
+[![License: Apache-2.0 OR MIT](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg)](#license)
+[![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](./rust-toolchain.toml)
+[![unsafe_code](https://img.shields.io/badge/unsafe__code-forbid-brightgreen.svg)](./Cargo.toml)
+[![Release](https://img.shields.io/github/v/release/dojlidagleb-hub/centrium-l1?include_prereleases)](https://github.com/dojlidagleb-hub/centrium-l1/releases)
+
+**Sovereign post-quantum Rust Layer-1 core (`centrium-l1`)** built on chained `Ed25519 + ML-DSA-65` signatures, `SLH-DSA-SHA2-192s` finality checkpoints & cold recovery, protocol-native Undo Windows, and `Lane 0` security preemption — with `#![forbid(unsafe_code)]`, zero BLS12-381, and zero EVM.
+
+[Live Landing Page](https://dojlidagleb-hub.github.io/centrium-l1/) · [Releases](https://github.com/dojlidagleb-hub/centrium-l1/releases) · [Security & Bug Hunting](./SECURITY.md) · [Wire v3.1.1 Vectors](./testvectors/README.md)
+
+## Why Centrium L1?
+
+- **Hybrid Post-Quantum Signatures (`Ed25519 ZIP-215 + ML-DSA-65`):** Every hot transaction and validator vote requires both classical and FIPS 204 ML-DSA-65 signatures bound via Wire v3.1.1 domain-separated prehash (`CENTRIUM-V3.1.1\0`) with `Verify-After-Sign` and small-order key rejection at registration.
+- **Stateless Hash-Based Recovery & Checkpoints (`SLH-DSA-SHA2-192s`):** Cold recovery (`Unfreeze`, `RotateKey`, `MigrateToSelf`) and `2f+1` validator checkpoints (`3,600` blocks & epoch boundaries) rely on FIPS 205 hash-based signatures, independent of lattice assumptions.
+- **Protocol-Native Anti-Drainer Defenses:** Non-contact transfers above `max(1000 CRX, 10% balance)` enter a `Pending` Undo Window (`CancelPending` before `release_h`), while `Freeze` / `CancelPending` run in `Lane 0` with `>= 5%` gas and `>= 128 KiB` reserved block capacity and O(1) mempool preemption over `Lane 1`.
+- **Clean Systems Architecture:** Pure Rust 2024 workspace (`#![forbid(unsafe_code)]`), `commonware-consensus::simplex` BFT, `redb` deterministic state with Merkle `state_root`, and an explicit `deny.toml` banlist (no `pqcrypto-mldsa` per `RUSTSEC-2026-0586`, no BLS12-381, no DKG, no EVM).
+- **Adversarially Tested:** `220M+` zero-crash `cargo-fuzz` runs across `decode_tx`, `verify_chained`, and `apply_tx`, NIST ACVP & Wycheproof KATs, `10,000`-message `ml-dsa` vs `aws-lc-rs` differential tests, and live 4-node cluster chaos/race tests.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    RPC["centrium-rpc + crx-wallet\n(jsonrpsee HTTP RPC & CLI)"] --> Node["centrium-node\n(Mempool O(1) Dedup, P2P Gossip)"]
+    Node --> Consensus["centrium-consensus\n(Simplex BFT, HybridVoteScheme, SLH Checkpoints)"]
+    Consensus --> State["centrium-state\n($CRX v3 Engine, Merkle state_root, redb)"]
+    State --> Types["centrium-types\n(Wire v3.1.1, commonware-codec)"]
+    Types --> Crypto["centrium-crypto\n(Ed25519 + ML-DSA-65, SLH-DSA-192s)"]
+```
+
+## Try or Break the Local 4-Node Testnet
+
+Spin up 4 live Hybrid PQ validators + the local Web Explorer & Demo Wallet (`http://127.0.0.1:8080`) with one command (see [Development Commands](#development-commands-via-docker-centrium-dev) for full options and Linux/Docker instructions):
+
+```powershell
+.\scripts\start_testnet.ps1
+```
+
+Found a consensus divergence, supply-invariant violation, mempool zombie DoS, or crypto edge case? See [`SECURITY.md`](./SECURITY.md) for responsible disclosure and bug-hunting scope.
 
 ## Workspace Layout (6 Crates)
 
@@ -36,7 +75,7 @@ Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
 | 7 | `Freeze`, SLH-DSA `Unfreeze`, and 60-block freeze cooldown | `centrium-state`: `frozen_account_cannot_transfer_and_unfreeze_requires_slh_with_cooldown` + live `scripts/e2e_cluster.sh` |
 | 8 | Sunset algorithm migration mode (`MigrateToSelf` only allowed tx when hot alg in `sunset_algs`) | `centrium-state`: `sunset_algorithm_allows_only_migrate_to_self` |
 | 9 | Strict `Lane 0` before `Lane 1`, `>= 5%` gas / `>= 128 KiB` reserve, zero-revert `Lane 0` | `centrium-consensus`: `block_builder` (5 integration tests) + `limits::tests` |
-| 10 | O(1) pre-signature mempool dedup, `Ed25519 -> ML-DSA-65` order, size/sender caps | `centrium-node`: `mempool_and_builder` (4 integration tests) |
+| 10 | O(1) pre-signature mempool dedup, `Ed25519 -> ML-DSA-65` order, state admission & zombie-tx pruning | `centrium-node`: `mempool_and_builder` (8 integration tests) |
 | 11 | Hybrid PQ BFT quorum, attributable `FaultProof`, 14-day `VALIDATOR_MIN_UNBOND_SECS` slash | `centrium-consensus`: `unbond_lock_14_days_and_double_vote_slashing`, `fault_proof_captures_and_verifies_all_three_equivocation_types`, `hybrid_pq_double_vote_produces_fault_proof_and_slashes_14d_unbonding_stake` |
 | 12 | `2f+1` `SLH-DSA` checkpoints (`3,600` blocks & epoch boundary) + safe pruning `< last_slh_height - 1` | `centrium-consensus`: `slh_checkpoint_trigger_and_quorum_verification`, `slh_checkpoint_safe_pruning_and_fault_proof_round_trip`, `slh_checkpoint_epoch_boundary_and_pruning_never_deletes_newer_than_checkpoint` |
 | 13 | 4-node determinism across 500 mixed `$CRX` txs (distinct queue permutations, identical `state_root`) | `centrium-consensus`: `hybrid_pq_determinism_4_nodes_500_mixed_txs_identical_state_root` + live `scripts/local_cluster.sh` + `scripts/e2e_cluster.sh` |
@@ -109,3 +148,12 @@ Run the fuzz targets (`cargo-fuzz` + nightly):
 .\scripts\dev.ps1 cargo +nightly fuzz run decode_tx '--' -max_total_time=1800 -max_len=25000 -rss_limit_mb=1024
 .\scripts\dev.ps1 cargo +nightly fuzz run apply_tx '--' -max_total_time=1800 -max_len=25000 -rss_limit_mb=1024
 ```
+
+## License
+
+Dual-licensed under either of:
+
+- Apache License, Version 2.0 ([`LICENSE-APACHE`](./LICENSE-APACHE))
+- MIT License ([`LICENSE-MIT`](./LICENSE-MIT))
+
+at your option.

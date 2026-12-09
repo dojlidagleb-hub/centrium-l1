@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Centrium L1 ($CRX) — Post-Quantum Rust Layer-1 Core</title>
+  <meta name="description" content="Sovereign post-quantum Rust Layer-1 core built on chained Ed25519 + ML-DSA-65 signatures, SLH-DSA finality checkpoints, native Undo Windows, and Lane 0 preemption. #![forbid(unsafe_code)]." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Centrium L1 ($CRX) — Post-Quantum Rust Layer-1 Core" />
+  <meta property="og:description" content="Chained Ed25519 + ML-DSA-65, SLH-DSA-192s checkpoints & cold recovery, protocol-native Undo Window, Lane 0 preemption, 220M+ zero-crash fuzz runs." />
+  <meta property="og:url" content="https://dojlidagleb-hub.github.io/centrium-l1/" />
+  <meta property="og:image" content="https://dojlidagleb-hub.github.io/centrium-l1/assets/banner.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Centrium L1 ($CRX) — Post-Quantum Rust Layer-1 Core" />
+  <meta name="twitter:description" content="Post-quantum Rust L1 core: Ed25519 + ML-DSA-65, SLH-DSA checkpoints, native Undo Window, #![forbid(unsafe_code)], 220M+ fuzz runs." />
+  <meta name="twitter:image" content="https://dojlidagleb-hub.github.io/centrium-l1/assets/banner.png" />
+  <style>
+    :root {
+      --bg: #070b12;
+      --surface: #0e1523;
+      --surface-2: #131d30;
+      --border: #1e2c45;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(1200px 600px at 80% -10%, rgba(34, 211, 238, 0.12), transparent),
+                  radial-gradient(900px 500px at 10% 0%, rgba(16, 185, 129, 0.08), transparent),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 11, 18, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 0;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--text);
+      letter-spacing: 0.04em;
+    }
+    .brand span { color: var(--cyan); }
+    .nav-links { display: flex; gap: 20px; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .hero { padding: 56px 0 40px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--emerald);
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: clamp(2rem, 4.5vw, 3.2rem);
+      line-height: 1.12;
+      margin: 0 0 16px;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 1.12rem;
+      color: var(--muted);
+      max-width: 760px;
+      margin: 0 0 28px;
+    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 36px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid var(--border);
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--cyan); }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      color: #041018;
+      border: none;
+    }
+    .btn-secondary { background: var(--surface); color: var(--text); }
+
+    .banner-wrap {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--surface);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .banner-wrap img { display: block; width: 100%; height: auto; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px;
+      margin: 40px 0;
+    }
+    .metric {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 1.55rem;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 4px;
+    }
+    .metric-lbl { font-size: 0.85rem; color: var(--muted); }
+
+    section { padding: 28px 0; }
+    h2 { font-size: 1.55rem; margin: 0 0 18px; letter-spacing: -0.01em; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 1.05rem;
+      color: var(--text);
+    }
+    .card p { margin: 0; font-size: 0.93rem; color: var(--muted); }
+    code, pre {
+      font-family: var(--mono);
+      font-size: 0.88rem;
+    }
+    code {
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #bae6fd;
+    }
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      overflow-x: auto;
+      color: #dbeafe;
+      margin: 14px 0 0;
+    }
+    .notice {
+      background: rgba(34, 211, 238, 0.06);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      border-radius: 12px;
+      padding: 20px;
+      margin-top: 12px;
+    }
+    .notice ul { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
+    .notice li { margin-bottom: 6px; }
+    footer {
+      border-top: 1px solid var(--border);
+      margin-top: 48px;
+      padding: 28px 0 40px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">CENTRIUM<span>::L1</span></div>
+      <nav class="nav-links">
+        <a href="#architecture">Architecture</a>
+        <a href="#testnet">Local Testnet</a>
+        <a href="#scope">Honest Scope</a>
+        <a href="https://github.com/dojlidagleb-hub/centrium-l1/blob/main/SECURITY.md">Break It / Security</a>
+        <a href="https://github.com/dojlidagleb-hub/centrium-l1">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="pill">v0.1.1-testnet · Open Source (Apache-2.0 OR MIT) · #![forbid(unsafe_code)]</div>
+      <h1>Post-Quantum Rust Layer-1 Core</h1>
+      <p class="lead">
+        Centrium L1 (<code>$CRX</code>) pairs classical <code>Ed25519 (ZIP-215)</code> with NIST FIPS 204
+        <code>ML-DSA-65</code>, anchors finality and cold recovery in hash-based <code>SLH-DSA-SHA2-192s</code>,
+        and embeds protocol-native Undo Windows and <code>Lane 0</code> preemption directly in the state machine.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/dojlidagleb-hub/centrium-l1">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/dojlidagleb-hub/centrium-l1/releases">Download Release (v0.1.1-testnet)</a>
+        <a class="btn btn-secondary" href="https://github.com/dojlidagleb-hub/centrium-l1/blob/main/SECURITY.md">Security &amp; Bug Hunting</a>
+      </div>
+      <div class="banner-wrap">
+        <img src="./assets/banner.png" alt="Centrium L1 Post-Quantum Rust Layer-1 Banner" />
+      </div>
+    </section>
+
+    <div class="metrics">
+      <div class="metric">
+        <div class="metric-val">220M+</div>
+        <div class="metric-lbl">30-min cargo-fuzz runs with 0 crashes across 3 targets</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">15 / 15</div>
+        <div class="metric-lbl">Zero-Bug Gate verification checks passing</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">10,000</div>
+        <div class="metric-lbl">Differential ML-DSA-65 tests (ml-dsa vs aws-lc-rs)</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">0</div>
+        <div class="metric-lbl">unsafe blocks (#![forbid(unsafe_code)]), BLS12-381, or EVM</div>
+      </div>
+    </div>
+
+    <section id="architecture">
+      <h2>Core Architecture (6 Rust Crates)</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Hybrid PQ Signatures</h3>
+          <p>Chained <code>Ed25519 + ML-DSA-65</code> via Wire v3.1.1 domain-separated prehash (<code>CENTRIUM-V3.1.1\0</code>), Verify-After-Sign, and small-order key rejection at registration.</p>
+        </div>
+        <div class="card">
+          <h3>SLH-DSA Checkpoints &amp; Recovery</h3>
+          <p><code>SLH-DSA-SHA2-192s</code> (FIPS 205) secures <code>2f+1</code> validator checkpoints every 3,600 blocks &amp; epoch boundaries, plus cold <code>Unfreeze</code>, <code>RotateKey</code>, and <code>MigrateToSelf</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Undo Window &amp; Lane 0 Preemption</h3>
+          <p>Large non-contact transfers lock into a <code>Pending</code> window. Defensive <code>CancelPending</code> &amp; <code>Freeze</code> run in <code>Lane 0</code> with reserved gas/bytes and O(1) mempool preemption.</p>
+        </div>
+        <div class="card">
+          <h3>Simplex BFT + redb Ledger</h3>
+          <p><code>commonware-consensus::simplex</code> with <code>FisherYatesRoundRobin</code>, attributable <code>FaultProof</code> slashing, deterministic <code>redb</code> state, and binary SHA-256 Merkle <code>state_root</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="testnet">
+      <h2>Run &amp; Attack a Local 4-Node Hybrid PQ Testnet</h2>
+      <p style="color: var(--muted); margin-top: 0;">
+        Spin up 4 validators + Web Explorer + CLI wallet (`crx-wallet`) locally with Docker or Windows PowerShell:
+      </p>
+      <pre><code>git clone https://github.com/dojlidagleb-hub/centrium-l1.git
+cd centrium-l1
+
+# Option A: Windows PowerShell (builds container + boots 4 validators + Explorer on :8080)
+.\scripts\start_testnet.ps1
+
+# Option B: Reproducible Docker CI / E2E cluster gate
+docker build -f Dockerfile.dev -t centrium-dev .
+.\scripts\dev.ps1 cargo test --workspace --locked
+.\scripts\dev.ps1 bash ./scripts/e2e_cluster.sh</code></pre>
+    </section>
+
+    <section id="scope">
+      <h2>Honest Scope Notice (v0.1 Core)</h2>
+      <div class="notice">
+        <strong style="color: var(--text);">Unimplemented roadmap items are documented openly (not hidden behind marketing claims):</strong>
+        <ul>
+          <li>v0.1 genesis buckets are plain accounts; KPI-gated team vesting is planned for v0.2.</li>
+          <li>Fee market uses a fixed burned <code>min_base_fee</code> + proposer tips (EIP-1559 &amp; USDC gas planned for v0.2).</li>
+          <li>Business instant-transfer limits, 2-of-3 Blind Guardians recovery flows, and Android UniFFI E2E target v0.2; OfflineVault, MuleNet, native DEX, and shielded pools target v0.3+.</li>
+          <li>Not yet externally audited; volunteer open-source testnet review only (see <a href="https://github.com/dojlidagleb-hub/centrium-l1/blob/main/SECURITY.md">SECURITY.md</a>).</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <div>Centrium L1 Core v0.1 · Dual-licensed under Apache-2.0 OR MIT</div>
+      <div>
+        <a href="https://github.com/dojlidagleb-hub/centrium-l1">GitHub</a> ·
+        <a href="https://github.com/dojlidagleb-hub/centrium-l1/releases">Releases</a> ·
+        <a href="https://github.com/dojlidagleb-hub/centrium-l1/blob/main/SECURITY.md">SECURITY.md</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
