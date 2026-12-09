@@ -54,6 +54,9 @@ pub struct NodeConfig {
     pub slh_seed_hex: String,
     /// Local P2P socket bind address.
     pub listen_addr: String,
+    /// Optional HTTP JSON-RPC listen address (`ip:port`).
+    #[serde(default)]
+    pub rpc_addr: Option<String>,
     /// Directory storing `state.redb`, `blocks.redb`, and Simplex journals.
     pub data_dir: String,
     /// Path to the shared `genesis.json`.
@@ -225,6 +228,11 @@ pub fn generate_local_testnet(
         slh_seed_all.extend_from_slice(&slh_seed_c);
 
         let addr = format!("127.0.0.1:{port}");
+        let rpc_port = base_port
+            .checked_add(1_000)
+            .and_then(|p| p.checked_add(u16::try_from(idx).ok()?))
+            .ok_or_else(|| "rpc_port overflow".to_owned())?;
+        let rpc_addr = format!("127.0.0.1:{rpc_port}");
         let name = format!("node{idx}");
         let proposer = AccountId::from_policy(bucket_policy);
 
@@ -251,6 +259,7 @@ pub fn generate_local_testnet(
                 hybrid_pq_seed_hex: encode_hex(&hybrid_pq_seed),
                 slh_seed_hex: encode_hex(&slh_seed_all),
                 listen_addr: addr,
+                rpc_addr: Some(rpc_addr),
                 data_dir: data_dir.display().to_string(),
                 genesis_path: genesis_path_str.clone(),
             },
@@ -295,6 +304,7 @@ mod tests {
 
         let node0 = NodeConfig::load(dir.join("node0.json")).expect("load node0");
         assert_eq!(node0.validator_index, 0);
+        assert_eq!(node0.rpc_addr.as_deref(), Some("127.0.0.1:27600"));
         assert_eq!(
             decode_hex_32(&node0.consensus_key_hex).expect("sk").len(),
             32

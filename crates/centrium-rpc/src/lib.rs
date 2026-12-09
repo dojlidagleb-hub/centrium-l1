@@ -8,6 +8,7 @@ pub mod types;
 pub mod wallet;
 
 pub use client::CrxRpcClient;
+pub use jsonrpsee::server::ServerHandle;
 pub use server::{RpcContext, TxSubmitter, build_rpc_module, start_rpc_server};
 pub use types::{
     AccountView, BlockView, FinalityView, PendingView, SendTxResponse, SlhCheckpointView,

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
@@ -12,8 +13,9 @@ use centrium_consensus::{
 use centrium_crypto::{
     HybridKeypair, HybridPublicKey, SLH_SEED_PART_LEN, SlhKeypair, SlhPublicKey,
 };
+use centrium_rpc::{RpcContext, ServerHandle, TxSubmitter, start_rpc_server};
 use centrium_state::StateStore;
-use centrium_types::AccountId;
+use centrium_types::{AccountId, Hash32, SignedTx};
 use commonware_codec::{Copying, DecodeExt, Encode};
 use commonware_cryptography::ed25519 as cw_ed25519;
 use commonware_cryptography::{ChaCha20Poly1305, Signer as _};
@@ -23,6 +25,7 @@ use commonware_runtime::tokio::{Config as TokioConfig, Runner as TokioRunner};
 use commonware_runtime::{Quota, Runner as _, Supervisor as _};
 use commonware_stream::cups::{self, Cups};
 use commonware_stream::sake::{self, Sake};
+use commonware_utils::channel::mpsc;
 use commonware_utils::ordered::Map;
 use tracing::info;
 
@@ -31,6 +34,28 @@ use crate::mempool::{MempoolConfig, SharedMempool};
 
 const P2P_NAMESPACE: &[u8] = b"CENTRIUM-P2P-V01";
 const MAX_P2P_MESSAGE_BYTES: u32 = 4 * 1024 * 1024;
+
+struct NodeTxSubmitter {
+    store: Arc<Mutex<StateStore>>,
+    mempool: SharedMempool,
+    tx_broadcaster: mpsc::UnboundedSender<SignedTx>,
+}
+
+impl TxSubmitter for NodeTxSubmitter {
+    fn submit_tx(&self, tx: SignedTx) -> Result<Hash32, String> {
+        let outcome = {
+            let guard = self
+                .store
+                .lock()
+                .map_err(|_| "state store mutex poisoned".to_owned())?;
+            self.mempool
+                .insert(tx.clone(), &guard)
+                .map_err(|e| format!("{e:?}"))?
+        };
+        let _ = self.tx_broadcaster.send(tx);
+        Ok(outcome.tx_hash)
+    }
+}
 
 /// Runs a production Centrium L1 validator node over TCP `authenticated::lookup` P2P and Simplex.
 pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), String> {
@@ -176,8 +201,10 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
     let quota = Quota::per_second(quota_rate);
 
     let node_name = config.name.clone();
+    let rpc_addr_cfg = config.rpc_addr.clone();
     let partition = format!("centrium_{}", config.name);
     let block_interval_ms = genesis_file.block_interval_ms;
+    let max_validators = validators.len();
 
     let runtime_cfg = TokioConfig::default().with_storage_directory(simplex_dir);
     let executor = TokioRunner::new(runtime_cfg);
@@ -216,6 +243,10 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
             limits: BlockLimits::default(),
             ..Default::default()
         };
+
+        let store_for_rpc = Arc::clone(&store);
+        let block_store_for_rpc = Arc::clone(&block_store);
+        let mempool_for_rpc = mempool.clone();
 
         let (mut handle, _scheme) = spawn_hybrid_pq_simplex_node(
             context
@@ -261,6 +292,30 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
             return Ok(());
         }
 
+        let rpc_handle: Option<ServerHandle> = if let Some(ref raw_rpc_addr) = rpc_addr_cfg {
+            let rpc_addr: SocketAddr = raw_rpc_addr
+                .parse()
+                .map_err(|e| format!("invalid rpc_addr '{raw_rpc_addr}': {e}"))?;
+            let submitter = Arc::new(NodeTxSubmitter {
+                store: Arc::clone(&store_for_rpc),
+                mempool: mempool_for_rpc,
+                tx_broadcaster: handle.tx_broadcaster.clone(),
+            });
+            let rpc_ctx = RpcContext {
+                store: store_for_rpc,
+                block_store: block_store_for_rpc,
+                submitter,
+                max_validators,
+            };
+            let (bound_addr, server_handle) = start_rpc_server(rpc_addr, rpc_ctx).await?;
+            println!("RPC_LISTENING node={node_name} addr={bound_addr}");
+            let _ = std::io::stdout().flush();
+            info!(node = %node_name, addr = %bound_addr, "JSON-RPC server listening");
+            Some(server_handle)
+        } else {
+            None
+        };
+
         while handle.finality_rx.changed().await.is_ok() {
             let snap = *handle.finality_rx.borrow();
             println!(
@@ -281,8 +336,12 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
             if let Some(target) = max_height
                 && snap.height >= target
             {
-                return Ok(());
+                break;
             }
+        }
+
+        if let Some(h) = rpc_handle {
+            let _ = h.stop();
         }
 
         Ok(())

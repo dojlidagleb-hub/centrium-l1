@@ -7,7 +7,7 @@ use centrium_node::{NodeConfig, generate_local_testnet, run_node};
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  centrium-node init-testnet --out <dir> [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>]"
+        "Usage:\n  centrium-node init-testnet --out <dir> [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>] [--rpc-addr <ip:port>]"
     );
 }
 
@@ -78,6 +78,7 @@ fn run_cli() -> Result<(), String> {
         "run" => {
             let mut config_path: Option<String> = None;
             let mut max_height: Option<u64> = None;
+            let mut rpc_addr: Option<String> = None;
 
             let mut i = 2usize;
             while i < args.len() {
@@ -94,12 +95,19 @@ fn run_cli() -> Result<(), String> {
                         max_height = Some(h);
                         i += 2;
                     }
+                    "--rpc-addr" => {
+                        rpc_addr = Some(next_arg(&args, i, "--rpc-addr")?);
+                        i += 2;
+                    }
                     other => return Err(format!("unknown flag '{other}' for run")),
                 }
             }
 
             let path = config_path.ok_or_else(|| "--config <node.json> is required".to_owned())?;
-            let config = NodeConfig::load(&path)?;
+            let mut config = NodeConfig::load(&path)?;
+            if let Some(addr) = rpc_addr {
+                config.rpc_addr = Some(addr);
+            }
             run_node(config, max_height)
         }
         "--help" | "-h" | "help" => {

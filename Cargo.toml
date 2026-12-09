@@ -62,6 +62,7 @@ centrium-crypto = { version = "0.1.0", path = "crates/centrium-crypto" }
 centrium-types = { version = "0.1.0", path = "crates/centrium-types" }
 centrium-state = { version = "0.1.0", path = "crates/centrium-state" }
 centrium-consensus = { version = "0.1.0", path = "crates/centrium-consensus" }
+centrium-rpc = { version = "0.1.0", path = "crates/centrium-rpc" }
 
 [profile.dev]
 opt-level = 1

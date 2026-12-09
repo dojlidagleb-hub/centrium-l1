@@ -706,6 +706,7 @@ version = "0.1.0"
 dependencies = [
  "centrium-consensus",
  "centrium-crypto",
+ "centrium-rpc",
  "centrium-state",
  "centrium-types",
  "commonware-codec",
@@ -717,6 +718,7 @@ dependencies = [
  "commonware-utils",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
