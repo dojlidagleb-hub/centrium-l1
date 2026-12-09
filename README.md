@@ -66,6 +66,18 @@ Start all 4 Hybrid PQ validators plus the local Web Explorer & Demo Wallet (`htt
 .\scripts\start_testnet.ps1
 ```
 
+To share your running testnet with external testers via a **free temporary public HTTPS link** (`localhost.run` via built-in SSH — zero server cost, no account/card required, runs while your PC stays on, protected by demo faucet/wallet rate limits):
+
+```powershell
+.\scripts\start_testnet.ps1 -Share
+```
+
+Optional alternative tunnel provider (`cloudflare/cloudflared`):
+
+```powershell
+.\scripts\start_testnet.ps1 -Share -Provider cloudflare
+```
+
 Build the local dev container once:
 
 ```powershell

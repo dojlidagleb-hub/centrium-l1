@@ -3,3 +3,5 @@
 .DS_Store
 fuzz/artifacts/
 fuzz/corpus/
+__pycache__/
+*.pyc

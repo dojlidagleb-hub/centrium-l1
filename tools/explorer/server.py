@@ -10,8 +10,10 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
+from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,10 +22,44 @@ from typing import Any
 
 ONE_CRX = 1_000_000_000
 MAX_FAUCET_CRX = Decimal("10000")
+MAX_DEMO_WALLETS = 50
 MAX_POST_BYTES = 262_144
 WALLET_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 HTML_PATH = Path(__file__).resolve().parent / "index.html"
+
+
+class RateLimiter:
+    """Bounded per-IP sliding-window rate limiter for public testnet endpoints."""
+
+    def __init__(self, max_requests: int, window_secs: float, max_ips: int = 1024) -> None:
+        self.max_requests = max_requests
+        self.window_secs = window_secs
+        self.max_ips = max_ips
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def check(self, client_ip: str, label: str) -> None:
+        now = time.monotonic()
+        cutoff = now - self.window_secs
+        with self._lock:
+            q = self._hits.get(client_ip)
+            if q is None:
+                if len(self._hits) >= self.max_ips:
+                    self._hits.popitem(last=False)
+                q = deque()
+                self._hits[client_ip] = q
+            else:
+                self._hits.move_to_end(client_ip)
+
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                raise ExplorerError(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    f"Слишком много запросов ({label}). Подождите немного.",
+                )
+            q.append(now)
 
 
 class ExplorerError(Exception):
@@ -107,6 +143,8 @@ class ExplorerState:
         self.faucet_path = self.wallets_dir / "faucet.json"
         self.wallet_bin = wallet_bin
         self.op_lock = threading.Lock()
+        self.write_limiter = RateLimiter(max_requests=20, window_secs=60.0)
+        self.faucet_limiter = RateLimiter(max_requests=3, window_secs=60.0)
 
     def primary_rpc(self) -> str:
         return self.rpc_urls[0]
@@ -262,6 +300,14 @@ class ExplorerState:
             raise ExplorerError(HTTPStatus.CONFLICT, f"Кошелёк '{name}' уже существует")
 
         with self.op_lock:
+            demo_count = sum(
+                1 for p in self.wallets_dir.glob("*.json") if p.stem != "faucet"
+            )
+            if demo_count >= MAX_DEMO_WALLETS:
+                raise ExplorerError(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    f"Достигнут лимит демо-кошельков ({MAX_DEMO_WALLETS})",
+                )
             if target.exists():
                 raise ExplorerError(HTTPStatus.CONFLICT, f"Кошелёк '{name}' уже существует")
             keygen_res = self.run_wallet(["keygen", "--out", str(target)])
@@ -424,6 +470,12 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
                 raise ExplorerError(HTTPStatus.BAD_REQUEST, "Ожидался JSON-объект")
             return parsed
 
+        def client_ip(self) -> str:
+            forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if forwarded:
+                return forwarded[:64]
+            return self.client_address[0]
+
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             try:
@@ -508,9 +560,13 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
                     return
 
                 body = self.read_json_body()
+                ip = self.client_ip()
+                if path.startswith("/api/wallet/"):
+                    state.write_limiter.check(ip, "операции кошелька")
                 if path == "/api/wallet/create":
                     self.send_json(HTTPStatus.OK, state.create_wallet(body))
                 elif path == "/api/wallet/faucet":
+                    state.faucet_limiter.check(ip, "кран CRX")
                     self.send_json(HTTPStatus.OK, state.faucet_fund(body))
                 elif path == "/api/wallet/send":
                     self.send_json(HTTPStatus.OK, state.send_transfer(body))
