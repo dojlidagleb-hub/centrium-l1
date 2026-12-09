@@ -10,5 +10,18 @@ publish.workspace = true
 name = "crx-wallet"
 path = "src/bin/crx-wallet.rs"
 
+[dependencies]
+centrium-consensus = { workspace = true }
+centrium-crypto = { workspace = true }
+centrium-state = { workspace = true }
+centrium-types = { workspace = true }
+commonware-codec = { workspace = true }
+getrandom = { workspace = true }
+jsonrpsee = { workspace = true, features = ["server", "http-client"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
+tracing = { workspace = true }
+
 [lints]
 workspace = true

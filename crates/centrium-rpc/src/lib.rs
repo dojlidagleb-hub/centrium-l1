@@ -2,6 +2,17 @@
 
 //! JSON-RPC API (`jsonrpsee`) and CLI wallet library for Centrium L1.
 
+pub mod client;
+pub mod server;
+pub mod types;
+
+pub use client::CrxRpcClient;
+pub use server::{RpcContext, TxSubmitter, build_rpc_module, start_rpc_server};
+pub use types::{
+    AccountView, BlockView, FinalityView, PendingView, SendTxResponse, SlhCheckpointView,
+    decode_hex, decode_hex_32, encode_hex, hash32_hex,
+};
+
 /// Returns the crate identifier for workspace smoke verification.
 pub const fn crate_id() -> &'static str {
     "centrium-rpc"
