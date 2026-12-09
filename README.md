@@ -58,6 +58,14 @@ Per the v0.1 build plan (Parts B.4 and D), the following features are **not impl
 
 ## Development Commands (via Docker `centrium-dev`)
 
+### Quickstart: One-Click Local Testnet + Web Explorer (Windows PowerShell)
+
+Start all 4 Hybrid PQ validators plus the local Web Explorer & Demo Wallet (`http://127.0.0.1:8080`, JSON-RPC proxy at `http://127.0.0.1:8080/rpc`):
+
+```powershell
+.\scripts\start_testnet.ps1
+```
+
 Build the local dev container once:
 
 ```powershell

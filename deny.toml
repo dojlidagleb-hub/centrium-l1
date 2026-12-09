@@ -3,7 +3,6 @@ all-features = false
 no-default-features = false
 
 [advisories]
-db-path = "/usr/local/cargo/advisory-dbs"
 ignore = []
 
 [licenses]

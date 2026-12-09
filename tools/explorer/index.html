@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Centrium L1 — Testnet Explorer & Demo Wallet</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121a2f;
+      --panel2: #18233f;
+      --border: #263459;
+      --text: #e6ecf7;
+      --muted: #93a3c7;
+      --accent: #4cc9f0;
+      --green: #2ee59d;
+      --amber: #f7b84b;
+      --red: #ff6b7a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #162244, var(--bg) 55%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 16px 20px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    .brand { font-size: 20px; font-weight: 700; letter-spacing: 0.2px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: rgba(76, 201, 240, 0.14);
+      border: 1px solid rgba(76, 201, 240, 0.45);
+      color: var(--accent);
+    }
+    .badge.ok {
+      background: rgba(46, 229, 157, 0.14);
+      border-color: rgba(46, 229, 157, 0.45);
+      color: var(--green);
+    }
+    .badge.warn {
+      background: rgba(247, 184, 75, 0.14);
+      border-color: rgba(247, 184, 75, 0.45);
+      color: var(--amber);
+    }
+    .badge.err {
+      background: rgba(255, 107, 122, 0.14);
+      border-color: rgba(255, 107, 122, 0.45);
+      color: var(--red);
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .kpi-val { font-size: 26px; font-weight: 700; margin-top: 6px; font-family: var(--mono); }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+    h2 { margin: 0 0 12px 0; font-size: 16px; font-weight: 650; }
+    h3 { margin: 14px 0 8px 0; font-size: 14px; color: var(--muted); font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select {
+      background: var(--panel2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    input.grow, select.grow { flex: 1; min-width: 140px; }
+    button {
+      cursor: pointer;
+      border: 1px solid rgba(76, 201, 240, 0.5);
+      background: rgba(76, 201, 240, 0.16);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: rgba(76, 201, 240, 0.28); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.green { border-color: rgba(46, 229, 157, 0.5); background: rgba(46, 229, 157, 0.16); }
+    button.green:hover:not(:disabled) { background: rgba(46, 229, 157, 0.28); }
+    button.amber { border-color: rgba(247, 184, 75, 0.5); background: rgba(247, 184, 75, 0.16); }
+    button.red { border-color: rgba(255, 107, 122, 0.5); background: rgba(255, 107, 122, 0.16); }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .wallet-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .wallet-item {
+      border: 1px solid var(--border);
+      background: var(--panel2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+    }
+    .wallet-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(76, 201, 240, 0.4); }
+    .wallet-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .wallet-name { font-weight: 700; font-size: 14px; }
+    .nodes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .node-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; font-weight: 600; }
+    tr.click { cursor: pointer; }
+    tr.click:hover { background: rgba(76, 201, 240, 0.08); }
+    pre.log {
+      background: #080c18;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      max-height: 220px;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 10px 0 0 0;
+    }
+    .detail-box {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="brand">Centrium L1 ($CRX) — Testnet Explorer & Demo Wallet</div>
+        <div class="muted">v0.1.0-testnet • Постквантовая гибридная сеть (Ed25519 + ML-DSA-65 + SLH-DSA) • Тестовые токены</div>
+      </div>
+      <div id="syncBadge" class="badge">Подключение к узлам...</div>
+    </header>
+
+    <div class="kpis">
+      <div class="card">
+        <div class="kpi-label">Финализированная высота</div>
+        <div id="kpiHeight" class="kpi-val">—</div>
+        <div id="kpiRoot" class="kpi-sub">state_root: —</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Сеть валидаторов (Simplex PQ)</div>
+        <div id="kpiNodes" class="kpi-val">— / 4</div>
+        <div id="kpiSyncSub" class="kpi-sub">Проверка консенсуса...</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Активные Pending-переводы</div>
+        <div id="kpiPendings" class="kpi-val">0</div>
+        <div class="kpi-sub">Undo Window = 43 200 блоков (~12 ч)</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Порог финализации</div>
+        <div id="kpiCert" class="kpi-val" style="font-size:18px">—</div>
+        <div id="kpiSlh" class="kpi-sub">SLH-чекпоинт: каждые 3 600 блоков</div>
+      </div>
+    </div>
+
+    <div id="nodesGrid" class="nodes-grid"></div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Демо-кошелёк ($CRX v3)</h2>
+        <div class="row">
+          <input id="newWalletName" class="grow" placeholder="Имя кошелька (например: alice)" maxlength="32" />
+          <button id="btnCreateWallet" class="green">Создать PQ-кошелёк</button>
+        </div>
+        <div class="muted" style="margin-top:6px">
+          Создание генерирует пару Ed25519 + ML-DSA-65 + SLH-DSA и регистрирует аккаунт в блокчейне (депозит 0.5 CRX списывается с крана).
+        </div>
+
+        <h3>Кошельки</h3>
+        <div id="walletList" class="wallet-list"></div>
+
+        <h3>Управление выбранным кошельком: <span id="selectedLabel" class="mono">не выбран</span></h3>
+        <div class="row" style="margin-bottom:10px">
+          <button id="btnFaucet" class="green" disabled>+5 000 CRX с крана</button>
+          <button id="btnFreeze" class="amber" disabled>Заморозить (Freeze)</button>
+          <button id="btnUnfreeze" disabled>Разморозить (SLH-DSA)</button>
+          <button id="btnRotate" disabled>Сменить ключ (SLH-DSA Rotate)</button>
+        </div>
+
+        <h3>Отправить перевод (Transfer)</h3>
+        <div class="row" style="margin-bottom:8px">
+          <select id="toPreset" class="grow"></select>
+          <input id="toCustom" class="grow mono" placeholder="Или вставьте 64-hex AccountId" />
+        </div>
+        <div class="row">
+          <input id="sendAmount" type="number" step="any" min="0.000000001" placeholder="Сумма в CRX (например: 100 или 1500)" class="grow" />
+          <button id="btnSend" disabled>Отправить CRX</button>
+        </div>
+        <div class="muted" style="margin-top:6px">
+          Подсказка: перевод &gt; max(1 000 CRX, balance / 10) на новый адрес (не из контактов) уходит в <b>Pending</b> и может быть отменён на Lane 0.
+        </div>
+
+        <h3>Активные Pending-переводы</h3>
+        <div id="pendingList" class="wallet-list"></div>
+
+        <h3>Журнал операций</h3>
+        <pre id="opLog" class="log">Готов к работе. Создайте кошелёк (например: alice и bob) или выберите кран.</pre>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:18px;">
+        <div class="card">
+          <h2>Последние финализированные блоки</h2>
+          <table>
+            <thead>
+              <tr><th>Высота</th><th>Txs</th><th>Хеш блока</th><th>State Root</th></tr>
+            </thead>
+            <tbody id="blocksBody"></tbody>
+          </table>
+          <div id="blockDetail" class="detail-box" style="display:none"></div>
+        </div>
+
+        <div class="card">
+          <h2>Проверка любого аккаунта</h2>
+          <div class="row">
+            <input id="lookupId" class="grow mono" placeholder="64-hex AccountId" />
+            <button id="btnLookup">Проверить</button>
+          </div>
+          <pre id="lookupResult" class="log" style="display:none"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CRX_UNIT = 1_000_000_000;
+    let selectedWallet = null;
+    let latestWallets = [];
+    let busy = false;
+
+    function fmtCrx(base) {
+      if (base === null || base === undefined) return "0 CRX";
+      const num = Number(base) / CRX_UNIT;
+      return num.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " CRX";
+    }
+
+    function shortHex(h) {
+      if (!h || h.length < 16) return h || "—";
+      return h.slice(0, 10) + "..." + h.slice(-8);
+    }
+
+    function appendLog(msg) {
+      const box = document.getElementById("opLog");
+      const ts = new Date().toLocaleTimeString("ru-RU");
+      box.textContent = `[${ts}] ${msg}\n` + box.textContent;
+    }
+
+    async function apiJson(url, method = "GET", body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function setBusy(flag) {
+      busy = flag;
+      updateButtons();
+    }
+
+    function updateButtons() {
+      const w = latestWallets.find((x) => x.name === selectedWallet);
+      const has = Boolean(w) && !busy;
+      document.getElementById("btnCreateWallet").disabled = busy;
+      document.getElementById("btnFaucet").disabled = !has || w.is_faucet;
+      document.getElementById("btnFreeze").disabled = !has;
+      document.getElementById("btnUnfreeze").disabled = !has;
+      document.getElementById("btnRotate").disabled = !has;
+      document.getElementById("btnSend").disabled = !has;
+      document.getElementById("selectedLabel").textContent = w ? `${w.name} (${shortHex(w.account_id)})` : "не выбран";
+    }
+
+    function renderOverview(ov) {
+      const badge = document.getElementById("syncBadge");
+      badge.className = "badge " + (ov.in_sync && ov.online_count === 4 ? "ok" : "warn");
+      badge.textContent = ov.in_sync
+        ? `Синхронно (${ov.online_count}/4 нод)`
+        : `Рассинхрон / узлы онлайн: ${ov.online_count}/4`;
+
+      document.getElementById("kpiHeight").textContent = ov.common_height ?? "—";
+      document.getElementById("kpiRoot").textContent = `state_root: ${shortHex(ov.common_state_root)}`;
+      document.getElementById("kpiNodes").textContent = `${ov.online_count} / 4`;
+      document.getElementById("kpiSyncSub").textContent = ov.in_sync ? "state_root совпадает побайтово" : "Ожидание консенсуса";
+      document.getElementById("kpiPendings").textContent = String((ov.pendings || []).length);
+
+      const n0 = (ov.nodes || [])[0];
+      if (n0 && n0.online) {
+        document.getElementById("kpiCert").textContent = n0.has_cert ? "BFT Сертификат OK" : "Genesis";
+        document.getElementById("kpiSlh").textContent = n0.last_slh_checkpoint
+          ? `SLH-чекпоинт: высота ${n0.last_slh_checkpoint.height}`
+          : `SLH-чекпоинт: каждые 3 600 блоков (chain_id=${n0.chain_id})`;
+      }
+
+      const nodesGrid = document.getElementById("nodesGrid");
+      nodesGrid.replaceChildren();
+      for (const node of ov.nodes || []) {
+        const box = document.createElement("div");
+        box.className = "node-box";
+        const top = document.createElement("div");
+        top.className = "wallet-top";
+        const title = document.createElement("strong");
+        title.textContent = node.name;
+        const st = document.createElement("span");
+        st.className = "badge " + (node.online ? "ok" : "err");
+        st.textContent = node.online ? `h=${node.finalized_height}` : "OFFLINE";
+        top.append(title, st);
+        const sub = document.createElement("div");
+        sub.className = "mono muted";
+        sub.style.marginTop = "4px";
+        sub.textContent = node.online ? `root: ${shortHex(node.finalized_state_root)}` : (node.error || "unreachable");
+        box.append(top, sub);
+        nodesGrid.appendChild(box);
+      }
+
+      const tbody = document.getElementById("blocksBody");
+      tbody.replaceChildren();
+      for (const blk of ov.blocks || []) {
+        const tr = document.createElement("tr");
+        tr.className = "click";
+        tr.addEventListener("click", () => loadBlockDetail(blk.height));
+        const tdH = document.createElement("td");
+        tdH.className = "mono";
+        tdH.textContent = `#${blk.height}`;
+        const tdT = document.createElement("td");
+        tdT.className = "mono";
+        tdT.textContent = String(blk.tx_count);
+        const tdB = document.createElement("td");
+        tdB.className = "mono";
+        tdB.textContent = shortHex(blk.block_hash);
+        const tdR = document.createElement("td");
+        tdR.className = "mono";
+        tdR.textContent = shortHex(blk.state_root);
+        tr.append(tdH, tdT, tdB, tdR);
+        tbody.appendChild(tr);
+      }
+
+      const pList = document.getElementById("pendingList");
+      pList.replaceChildren();
+      const pendings = ov.pendings || [];
+      if (pendings.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "Активных Pending-переводов нет.";
+        pList.appendChild(empty);
+      } else {
+        for (const p of pendings) {
+          const item = document.createElement("div");
+          item.className = "wallet-item";
+          const ownerWallet = latestWallets.find((w) => w.account_id === p.from);
+          const info = document.createElement("div");
+          info.className = "mono";
+          info.textContent = `${fmtCrx(p.amount)} | from=${ownerWallet ? ownerWallet.name : shortHex(p.from)} -> to=${shortHex(p.to)} | release_h=${p.release_h}`;
+          const idLine = document.createElement("div");
+          idLine.className = "mono muted";
+          idLine.textContent = `pending_id: ${p.id}`;
+          item.append(info, idLine);
+          if (ownerWallet) {
+            const btn = document.createElement("button");
+            btn.className = "red";
+            btn.style.marginTop = "6px";
+            btn.textContent = `Отменить с ${ownerWallet.name} (Lane 0)`;
+            btn.disabled = busy;
+            btn.addEventListener("click", () => runCancel(ownerWallet.name, p.id));
+            item.appendChild(btn);
+          }
+          pList.appendChild(item);
+        }
+      }
+    }
+
+    function renderWallets(wallets) {
+      latestWallets = wallets;
+      if (!selectedWallet && wallets.length > 0) {
+        const nonFaucet = wallets.find((w) => !w.is_faucet);
+        selectedWallet = (nonFaucet || wallets[0]).name;
+      }
+
+      const list = document.getElementById("walletList");
+      list.replaceChildren();
+      const select = document.getElementById("toPreset");
+      const prevVal = select.value;
+      select.replaceChildren();
+      const optPlaceholder = document.createElement("option");
+      optPlaceholder.value = "";
+      optPlaceholder.textContent = "-- Выберите кошелёк-получатель --";
+      select.appendChild(optPlaceholder);
+
+      for (const w of wallets) {
+        const opt = document.createElement("option");
+        opt.value = w.account_id || "";
+        opt.textContent = `${w.name} (${shortHex(w.account_id)})`;
+        select.appendChild(opt);
+
+        const div = document.createElement("div");
+        div.className = "wallet-item" + (w.name === selectedWallet ? " active" : "");
+        div.addEventListener("click", () => {
+          selectedWallet = w.name;
+          renderWallets(latestWallets);
+        });
+
+        const top = document.createElement("div");
+        top.className = "wallet-top";
+        const nameEl = document.createElement("span");
+        nameEl.className = "wallet-name";
+        nameEl.textContent = w.is_faucet ? `${w.name} (Кран)` : w.name;
+
+        const right = document.createElement("div");
+        right.className = "row";
+        if (w.state && w.state.frozen) {
+          const fBadge = document.createElement("span");
+          fBadge.className = "badge err";
+          fBadge.textContent = "FROZEN";
+          right.appendChild(fBadge);
+        }
+        const bal = document.createElement("span");
+        bal.className = "mono";
+        bal.textContent = w.state ? fmtCrx(w.state.balance) : "не в стейте";
+        right.appendChild(bal);
+        top.append(nameEl, right);
+
+        const meta = document.createElement("div");
+        meta.className = "mono muted";
+        meta.style.marginTop = "4px";
+        meta.textContent = w.state
+          ? `id: ${w.account_id} | locked: ${fmtCrx(w.state.locked)} | nonce: ${w.state.nonce} | hot: ${shortHex(w.state.hot_pk_hash)}`
+          : `id: ${w.account_id || "—"}`;
+
+        div.append(top, meta);
+        list.appendChild(div);
+      }
+
+      if (prevVal) select.value = prevVal;
+      updateButtons();
+    }
+
+    async function loadBlockDetail(height) {
+      const box = document.getElementById("blockDetail");
+      box.style.display = "block";
+      box.textContent = `Загрузка блока #${height}...`;
+      try {
+        const data = await apiJson(`/api/block/${height}`);
+        const b = data.block;
+        const f = data.finality;
+        box.replaceChildren();
+        const pre = document.createElement("pre");
+        pre.className = "log";
+        pre.style.margin = "0";
+        pre.textContent = JSON.stringify({
+          height: b.height,
+          block_hash: b.block_hash,
+          parent: b.parent,
+          state_root: b.state_root,
+          tx_root: b.tx_root,
+          proposer: b.proposer,
+          tx_count: b.tx_count,
+          tx_hashes: b.tx_hashes,
+          finalization_cert_preview: f && f.finalization_cert_hex ? f.finalization_cert_hex.slice(0, 96) + "..." : null,
+        }, null, 2);
+        box.appendChild(pre);
+      } catch (err) {
+        box.textContent = `Ошибка загрузки блока: ${err.message}`;
+      }
+    }
+
+    async function refreshAll() {
+      try {
+        const [ov, wResp] = await Promise.all([
+          apiJson("/api/overview"),
+          apiJson("/api/wallets"),
+        ]);
+        renderWallets(wResp.wallets || []);
+        renderOverview(ov);
+      } catch (err) {
+        document.getElementById("syncBadge").className = "badge err";
+        document.getElementById("syncBadge").textContent = `Ошибка опроса: ${err.message}`;
+      }
+    }
+
+    async function withAction(label, fn) {
+      setBusy(true);
+      try {
+        appendLog(`${label}...`);
+        const res = await fn();
+        appendLog(`OK (${label}): ${JSON.stringify(res)}`);
+        await refreshAll();
+      } catch (err) {
+        appendLog(`ОТКЛОНЕНО (${label}): ${err.message}`);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function runCancel(walletName, pendingId) {
+      await withAction(`CancelPending ${shortHex(pendingId)}`, () =>
+        apiJson("/api/wallet/cancel", "POST", { wallet: walletName, pending_id: pendingId })
+      );
+    }
+
+    document.getElementById("btnCreateWallet").addEventListener("click", () => {
+      const name = document.getElementById("newWalletName").value.trim();
+      if (!name) return appendLog("Введите имя нового кошелька");
+      withAction(`Создание кошелька '${name}'`, async () => {
+        const res = await apiJson("/api/wallet/create", "POST", { name });
+        selectedWallet = name;
+        document.getElementById("newWalletName").value = "";
+        return res;
+      });
+    });
+
+    document.getElementById("btnFaucet").addEventListener("click", () => {
+      if (!selectedWallet) return;
+      withAction(`Кран +5 000 CRX -> ${selectedWallet}`, () =>
+        apiJson("/api/wallet/faucet", "POST", { name: selectedWallet, amount_crx: "5000" })
+      );
+    });
+
+    document.getElementById("btnFreeze").addEventListener("click", () => {
+      if (!selectedWallet) return;
+      withAction(`Freeze ${selectedWallet}`, () =>
+        apiJson("/api/wallet/freeze", "POST", { wallet: selectedWallet })
+      );
+    });
+
+    document.getElementById("btnUnfreeze").addEventListener("click", () => {
+      if (!selectedWallet) return;
+      withAction(`Unfreeze (SLH-DSA) ${selectedWallet}`, () =>
+        apiJson("/api/wallet/unfreeze", "POST", { wallet: selectedWallet })
+      );
+    });
+
+    document.getElementById("btnRotate").addEventListener("click", () => {
+      if (!selectedWallet) return;
+      withAction(`RotateKey (SLH-DSA) ${selectedWallet}`, () =>
+        apiJson("/api/wallet/rotate", "POST", { wallet: selectedWallet })
+      );
+    });
+
+    document.getElementById("btnSend").addEventListener("click", () => {
+      if (!selectedWallet) return;
+      const custom = document.getElementById("toCustom").value.trim();
+      const preset = document.getElementById("toPreset").value.trim();
+      const toId = custom || preset;
+      const amountCrx = document.getElementById("sendAmount").value.trim();
+      if (!toId) return appendLog("Выберите получателя или вставьте AccountId");
+      if (!amountCrx) return appendLog("Укажите сумму CRX");
+      withAction(`Transfer ${amountCrx} CRX (${selectedWallet} -> ${shortHex(toId)})`, () =>
+        apiJson("/api/wallet/send", "POST", { from: selectedWallet, to_id: toId, amount_crx: amountCrx })
+      );
+    });
+
+    document.getElementById("btnLookup").addEventListener("click", async () => {
+      const id = document.getElementById("lookupId").value.trim();
+      const out = document.getElementById("lookupResult");
+      out.style.display = "block";
+      try {
+        const res = await apiJson(`/api/account/${encodeURIComponent(id)}`);
+        out.textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        out.textContent = `Ошибка: ${err.message}`;
+      }
+    });
+
+    refreshAll();
+    setInterval(refreshAll, 1500);
+  </script>
+</body>
+</html>
