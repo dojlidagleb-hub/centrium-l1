@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake nasm pkg-config libssl-dev clang
+            build-essential cmake nasm pkg-config libssl-dev clang python3
 
       - name: Install Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@master
@@ -32,7 +32,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
 
       - name: Build workspace
         run: cargo build --workspace --locked
@@ -64,3 +66,6 @@ jobs:
 
       - name: Run cargo-deny checks
         run: cargo deny --locked check
+
+      - name: Run 4-node Hybrid PQ RPC & Wallet E2E cluster gate
+        run: bash ./scripts/e2e_cluster.sh

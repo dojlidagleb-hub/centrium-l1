@@ -332,6 +332,26 @@ async fn setup_four_hybrid_cluster(
     Vec<KeyBundle>,
     Vec<SlhPublicKey>,
 ) {
+    let per_node = [
+        initial_txs.clone(),
+        initial_txs.clone(),
+        initial_txs.clone(),
+        initial_txs,
+    ];
+    setup_four_hybrid_cluster_per_node_txs(context, per_node, opts).await
+}
+
+async fn setup_four_hybrid_cluster_per_node_txs(
+    context: &deterministic::Context,
+    per_node_txs: [Vec<SignedTx>; 4],
+    opts: SimCheckpointOpts,
+) -> (
+    Vec<HybridSimNode>,
+    Oracle<cw_ed25519::PublicKey, deterministic::Context>,
+    GenesisConfig,
+    Vec<KeyBundle>,
+    Vec<SlhPublicKey>,
+) {
     let accounts: Vec<KeyBundle> = (1..=6u8).map(make_account).collect();
     let policies: [AccountPolicy; 6] = [
         accounts[0].policy.clone(),
@@ -446,7 +466,7 @@ async fn setup_four_hybrid_cluster(
             ..base_cfg
         };
 
-        let tx_queue = SharedTxQueue::from_txs(initial_txs.clone());
+        let tx_queue = SharedTxQueue::from_txs(per_node_txs[idx].clone());
         let (handle, scheme) = if let Some((eq_idx, min_view)) = opts.equivocate_node_idx
             && eq_idx == idx
         {
@@ -968,6 +988,319 @@ fn slh_checkpoint_epoch_boundary_and_pruning_never_deletes_newer_than_checkpoint
                         .is_some(),
                     "node {idx} cert at {h} must be retained (>= 19)"
                 );
+            }
+        }
+    });
+}
+
+fn build_500_mixed_crx_txs(
+    chain_id: u64,
+    params: &ChainParams,
+    accounts: &[KeyBundle],
+) -> (Vec<SignedTx>, Vec<KeyBundle>, Vec<AccountPolicy>) {
+    let mut txs = Vec::with_capacity(500);
+    let mut users = Vec::with_capacity(20);
+    for idx in 0_u8..20_u8 {
+        users.push(make_account(50 + idx));
+    }
+
+    // 20 CreateAccount transactions from genesis bucket 0 (nonces 0..20).
+    for (idx, user) in users.iter().enumerate() {
+        let pop_prehash = create_account_pop_prehash(chain_id, &user.policy).expect("pop prehash");
+        let pop = user
+            .hot
+            .sign_chained_deterministic(&pop_prehash)
+            .expect("pop sig");
+        txs.push(sign_hot(
+            &accounts[0],
+            Tx {
+                chain_id,
+                sender: accounts[0].id,
+                nonce: u64::try_from(idx).expect("u64"),
+                fee: params.min_base_fee + 300,
+                kind: TxKind::CreateAccount {
+                    policy: user.policy.clone(),
+                    pop,
+                },
+            },
+        ));
+    }
+
+    // 20 funding transfers to users[0..20] from genesis bucket 0 (nonces 20..40).
+    for (idx, user) in users.iter().enumerate() {
+        txs.push(sign_hot(
+            &accounts[0],
+            Tx {
+                chain_id,
+                sender: accounts[0].id,
+                nonce: u64::try_from(20 + idx).expect("u64"),
+                fee: params.min_base_fee + 300,
+                kind: TxKind::Transfer {
+                    to: user.id,
+                    amount: 10_000 * ONE_CRX,
+                },
+            },
+        ));
+    }
+
+    // 360 instant transfers from genesis buckets 1..=4 (90 per bucket).
+    for sender_idx in 1..=4usize {
+        let peer_bucket_idx = (sender_idx % 4) + 1;
+        for n in 0_u64..90_u64 {
+            let to = if n < 45 {
+                accounts[5].id
+            } else {
+                accounts[peer_bucket_idx].id
+            };
+            txs.push(sign_hot(
+                &accounts[sender_idx],
+                Tx {
+                    chain_id,
+                    sender: accounts[sender_idx].id,
+                    nonce: n,
+                    fee: params.min_base_fee + 100,
+                    kind: TxKind::Transfer {
+                        to,
+                        amount: (n + 1) * ONE_CRX,
+                    },
+                },
+            ));
+        }
+    }
+
+    // 40 large non-contact Pending transfers + 40 CancelPending txs across users[0..20].
+    for (u_idx, user) in users.iter().enumerate() {
+        let to1 = users[(u_idx + 1) % users.len()].id;
+        let tx_p1 = sign_hot(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 0,
+                fee: params.min_base_fee + 200,
+                kind: TxKind::Transfer {
+                    to: to1,
+                    amount: 2_000 * ONE_CRX,
+                },
+            },
+        );
+        let p1_id = Pending::compute_id(&tx_p1.tx_hash());
+        let tx_c1 = sign_hot(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 1,
+                fee: params.min_base_fee + 200,
+                kind: TxKind::CancelPending { pending_id: p1_id },
+            },
+        );
+
+        let to2 = users[(u_idx + 2) % users.len()].id;
+        let tx_p2 = sign_hot(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 2,
+                fee: params.min_base_fee + 150,
+                kind: TxKind::Transfer {
+                    to: to2,
+                    amount: 2_000 * ONE_CRX,
+                },
+            },
+        );
+        let p2_id = Pending::compute_id(&tx_p2.tx_hash());
+        let tx_c2 = sign_hot(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 3,
+                fee: params.min_base_fee + 150,
+                kind: TxKind::CancelPending { pending_id: p2_id },
+            },
+        );
+
+        txs.push(tx_p1);
+        txs.push(tx_c1);
+        txs.push(tx_p2);
+        txs.push(tx_c2);
+    }
+
+    // 20 Lane 0 control/recovery + post-rotate txs on users[0..5] (4 per user).
+    let mut rotated_policies = Vec::with_capacity(5);
+    for (u_idx, user) in users.iter().take(5).enumerate() {
+        let tx_freeze = sign_hot(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 4,
+                fee: params.min_base_fee + 120,
+                kind: TxKind::Freeze { account: user.id },
+            },
+        );
+        let tx_unfreeze = sign_recovery(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 5,
+                fee: params.min_base_fee + 120,
+                kind: TxKind::Unfreeze { account: user.id },
+            },
+        );
+
+        let rot_seed = 150 + u8::try_from(u_idx).expect("u8");
+        let rotated = make_account(rot_seed);
+        let new_hot_entry = rotated.policy.hot.clone();
+        let tx_rotate = sign_recovery(
+            user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 6,
+                fee: params.min_base_fee + 120,
+                kind: TxKind::RotateKey {
+                    new_hot: new_hot_entry.clone(),
+                },
+            },
+        );
+
+        let mut rotated_user = KeyBundle {
+            hot: rotated.hot,
+            recovery: make_account(50 + u8::try_from(u_idx).expect("u8")).recovery,
+            policy: user.policy.clone(),
+            id: user.id,
+        };
+        rotated_user.policy.hot = new_hot_entry;
+        rotated_policies.push(rotated_user.policy.clone());
+
+        let tx_post_rotate = sign_hot(
+            &rotated_user,
+            Tx {
+                chain_id,
+                sender: user.id,
+                nonce: 7,
+                fee: params.min_base_fee + 100,
+                kind: TxKind::Transfer {
+                    to: accounts[5].id,
+                    amount: 50 * ONE_CRX,
+                },
+            },
+        );
+
+        txs.push(tx_freeze);
+        txs.push(tx_unfreeze);
+        txs.push(tx_rotate);
+        txs.push(tx_post_rotate);
+    }
+
+    assert_eq!(txs.len(), 500, "workload must contain exact 500 mixed txs");
+    (txs, users, rotated_policies)
+}
+
+#[test]
+fn hybrid_pq_determinism_4_nodes_500_mixed_txs_identical_state_root() {
+    let cfg = DetConfig::default()
+        .with_seed(777)
+        .with_start_time(UNIX_EPOCH + Duration::from_millis(GENESIS_TS_MS))
+        .with_timeout(Some(Duration::from_secs(120)));
+    let executor = deterministic::Runner::new(cfg);
+
+    executor.start(|context| async move {
+        let accounts: Vec<KeyBundle> = (1..=6u8).map(make_account).collect();
+        let params = ChainParams::default_for_chain(CHAIN_ID);
+        let (txs, users, rotated_policies) = build_500_mixed_crx_txs(CHAIN_ID, &params, &accounts);
+
+        // Give each node a different permutation of the 500 transactions.
+        let perm0 = txs.clone();
+        let mut perm1 = txs.clone();
+        perm1.reverse();
+        let perm2: Vec<SignedTx> = (0..500).map(|i| txs[(i * 7) % 500].clone()).collect();
+        let perm3: Vec<SignedTx> = (0..500).map(|i| txs[(i * 13) % 500].clone()).collect();
+
+        let (mut nodes, _oracle, _, _, _) = setup_four_hybrid_cluster_per_node_txs(
+            &context,
+            [perm0, perm1, perm2, perm3],
+            SimCheckpointOpts::default(),
+        )
+        .await;
+
+        let drain_height;
+        loop {
+            let cur_h = nodes[0].handle.finality_rx.borrow().height;
+            let committed_total: usize = {
+                let bs = nodes[0].block_store.lock().expect("bs0");
+                (1..=cur_h)
+                    .map(|h| {
+                        bs.get_block_by_height(h)
+                            .expect("get blk")
+                            .map_or(0, |b| b.txs.len())
+                    })
+                    .sum()
+            };
+            if committed_total >= 500 {
+                drain_height = cur_h;
+                break;
+            }
+            assert!(
+                cur_h < 60,
+                "500 mixed txs failed to drain within 60 blocks (committed={committed_total} at h={cur_h})"
+            );
+            if nodes[0].handle.finality_rx.changed().await.is_err() {
+                panic!("node0 finality channel closed while draining 500 mixed txs");
+            }
+        }
+
+        let target_height = drain_height + 2;
+        for node in &mut nodes {
+            wait_for_height(node, target_height).await;
+        }
+        context.sleep(Duration::from_secs(2)).await;
+
+        let heights: Vec<u64> = (1..=target_height).collect();
+        assert_identical_block_and_state(&nodes, &heights);
+
+        for (idx, node) in nodes.iter().enumerate() {
+            let total_txs: usize = {
+                let bs = node.block_store.lock().expect("bs");
+                (1..=target_height)
+                    .map(|h| {
+                        bs.get_block_by_height(h)
+                            .expect("get blk")
+                            .map_or(0, |b| b.txs.len())
+                    })
+                    .sum()
+            };
+            assert_eq!(
+                total_txs, 500,
+                "node {idx} committed {total_txs} txs instead of 500"
+            );
+
+            let st = node.store.lock().expect("st");
+            assert!(
+                st.list_pendings().expect("pendings").is_empty(),
+                "node {idx} still has active pendings after cancellations"
+            );
+            for (u_idx, user) in users.iter().enumerate() {
+                let acc = st
+                    .get_account(&user.id)
+                    .expect("get user")
+                    .unwrap_or_else(|| panic!("node {idx} missing user {u_idx}"));
+                if u_idx < 5 {
+                    assert_eq!(acc.nonce, 8, "node {idx} user {u_idx} nonce mismatch");
+                    assert!(!acc.frozen, "node {idx} user {u_idx} remained frozen");
+                    assert_eq!(acc.locked, 0, "node {idx} user {u_idx} locked != 0");
+                    assert_eq!(
+                        acc.policy.hot, rotated_policies[u_idx].hot,
+                        "node {idx} user {u_idx} rotated hot key mismatch"
+                    );
+                } else {
+                    assert_eq!(acc.nonce, 4, "node {idx} user {u_idx} nonce mismatch");
+                    assert_eq!(acc.locked, 0, "node {idx} user {u_idx} locked != 0");
+                }
             }
         }
     });
