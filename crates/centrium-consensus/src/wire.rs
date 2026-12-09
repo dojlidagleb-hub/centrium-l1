@@ -5,13 +5,19 @@ use commonware_codec::{
 };
 use commonware_cryptography::sha256::Digest as Sha256Digest;
 
-/// Dedicated `commonware-p2p` channel carrying full blocks and missing-block requests.
+use crate::checkpoint::{
+    MAX_CHECKPOINT_SIGNERS, SlhCheckpoint, SlhCheckpointBody, SlhCheckpointSignature,
+};
+
+/// Dedicated `commonware-p2p` channel carrying full blocks, missing-block requests, and SLH checkpoints.
 ///
 /// Channels `0`, `1`, and `2` are reserved for Simplex votes, certificates, and resolver.
 pub const BLOCK_CHANNEL: commonware_p2p::Channel = 3;
 
 const TAG_BLOCK_ANNOUNCE: u8 = 0x01;
 const TAG_BLOCK_REQUEST_BY_HASH: u8 = 0x02;
+const TAG_SLH_CHECKPOINT_PARTIAL: u8 = 0x03;
+const TAG_SLH_CHECKPOINT: u8 = 0x04;
 
 /// Converts a 32-byte Centrium [`Hash32`] into a Commonware `Sha256` digest.
 pub const fn hash32_to_digest(hash: Hash32) -> Sha256Digest {
@@ -23,13 +29,22 @@ pub const fn digest_to_hash32(digest: Sha256Digest) -> Hash32 {
     Hash32(digest.0)
 }
 
-/// Wire message exchanged over [`BLOCK_CHANNEL`] for block propagation and catch-up sync.
+/// Wire message exchanged over [`BLOCK_CHANNEL`] for block propagation, sync, and SLH checkpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockNetMsg {
     /// Full proposed or requested [`Block`].
     BlockAnnounce(Block),
     /// Request a missing block by its canonical `block_hash`.
     BlockRequestByHash(Hash32),
+    /// Individual validator's `SLH-DSA-SHA2-192s` signature contribution for a checkpoint body.
+    SlhCheckpointPartial {
+        /// Canonical checkpoint height, block hash, and state root body.
+        body: SlhCheckpointBody,
+        /// Validator's cold `SLH-DSA-SHA2-192s` signature contribution.
+        signature: SlhCheckpointSignature,
+    },
+    /// Completed `2f+1` `SLH-DSA-SHA2-192s` finality checkpoint certificate.
+    SlhCheckpoint(SlhCheckpoint),
 }
 
 impl BlockNetMsg {
@@ -45,6 +60,10 @@ impl EncodeSize for BlockNetMsg {
             + match self {
                 Self::BlockAnnounce(block) => block.encode_size(),
                 Self::BlockRequestByHash(hash) => hash.encode_size(),
+                Self::SlhCheckpointPartial { body, signature } => {
+                    body.encode_size() + signature.encode_size()
+                }
+                Self::SlhCheckpoint(checkpoint) => checkpoint.encode_size(),
             }
     }
 }
@@ -60,6 +79,15 @@ impl Write for BlockNetMsg {
                 TAG_BLOCK_REQUEST_BY_HASH.write(buf);
                 hash.write(buf);
             }
+            Self::SlhCheckpointPartial { body, signature } => {
+                TAG_SLH_CHECKPOINT_PARTIAL.write(buf);
+                body.write(buf);
+                signature.write(buf);
+            }
+            Self::SlhCheckpoint(checkpoint) => {
+                TAG_SLH_CHECKPOINT.write(buf);
+                checkpoint.write(buf);
+            }
         }
     }
 }
@@ -72,6 +100,14 @@ impl Read for BlockNetMsg {
         match tag {
             TAG_BLOCK_ANNOUNCE => Ok(Self::BlockAnnounce(Block::read(buf)?)),
             TAG_BLOCK_REQUEST_BY_HASH => Ok(Self::BlockRequestByHash(Hash32::read(buf)?)),
+            TAG_SLH_CHECKPOINT_PARTIAL => Ok(Self::SlhCheckpointPartial {
+                body: SlhCheckpointBody::read(buf)?,
+                signature: SlhCheckpointSignature::read(buf)?,
+            }),
+            TAG_SLH_CHECKPOINT => Ok(Self::SlhCheckpoint(SlhCheckpoint::read_cfg(
+                buf,
+                &MAX_CHECKPOINT_SIGNERS,
+            )?)),
             other => Err(CodecError::InvalidEnum(other)),
         }
     }
@@ -120,5 +156,48 @@ mod tests {
             BlockNetMsg::decode_bytes(&[0x99, 0x00]),
             Err(CodecError::InvalidEnum(0x99))
         ));
+
+        let kps: Vec<_> = (1..=4_u8)
+            .map(|seed| {
+                centrium_crypto::SlhKeypair::from_seeds(
+                    [seed; centrium_crypto::SLH_SEED_PART_LEN],
+                    [seed.wrapping_add(1); centrium_crypto::SLH_SEED_PART_LEN],
+                    [seed.wrapping_add(2); centrium_crypto::SLH_SEED_PART_LEN],
+                )
+                .expect("slh keypair")
+            })
+            .collect();
+        let pks: Vec<_> = kps.iter().map(|kp| *kp.public_key()).collect();
+        let body = SlhCheckpointBody {
+            chain_id: 7,
+            epoch: 0,
+            height: 3_600,
+            block_hash: h,
+            state_root: Hash32([0x55; 32]),
+            is_epoch_boundary: false,
+        };
+        let p0 = SlhCheckpoint::sign_partial(&body, 0, &kps[0]).expect("p0");
+        let p1 = SlhCheckpoint::sign_partial(&body, 1, &kps[1]).expect("p1");
+        let p2 = SlhCheckpoint::sign_partial(&body, 2, &kps[2]).expect("p2");
+
+        let partial_msg = BlockNetMsg::SlhCheckpointPartial {
+            body,
+            signature: p0.clone(),
+        };
+        let enc_partial = partial_msg.encode();
+        assert_eq!(enc_partial.len(), partial_msg.encode_size());
+        assert_eq!(
+            BlockNetMsg::decode_bytes(enc_partial.as_ref()).expect("decode partial"),
+            partial_msg
+        );
+
+        let ckpt = SlhCheckpoint::assemble(body, &[p0, p1, p2], &pks).expect("assemble");
+        let ckpt_msg = BlockNetMsg::SlhCheckpoint(ckpt);
+        let enc_ckpt = ckpt_msg.encode();
+        assert_eq!(enc_ckpt.len(), ckpt_msg.encode_size());
+        assert_eq!(
+            BlockNetMsg::decode_bytes(enc_ckpt.as_ref()).expect("decode ckpt"),
+            ckpt_msg
+        );
     }
 }

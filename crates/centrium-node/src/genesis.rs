@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use centrium_crypto::{HybridKeypair, SlhKeypair};
+use centrium_crypto::{HybridKeypair, SLH_SEED_PART_LEN, SlhKeypair};
 use centrium_state::{ChainParams, GenesisConfig};
 use centrium_types::{AccountId, AccountPolicy};
 use commonware_codec::Encode;
@@ -14,8 +14,12 @@ use serde::{Deserialize, Serialize};
 pub struct ValidatorGenesisEntry {
     /// Human-readable validator identifier (e.g. `node0`).
     pub name: String,
-    /// Hex-encoded 32-byte Commonware Ed25519 public key.
+    /// Hex-encoded 32-byte Commonware Ed25519 P2P public key.
     pub consensus_pubkey_hex: String,
+    /// Hex-encoded 1984-byte Wire v3.1.1 hybrid PQ vote public key (`Ed25519 + ML-DSA-65`).
+    pub hybrid_pubkey_hex: String,
+    /// Hex-encoded 48-byte `SLH-DSA-SHA2-192s` checkpoint public key.
+    pub slh_pubkey_hex: String,
     /// On-chain account receiving proposer tips for this validator's blocks.
     pub proposer: AccountId,
     /// Peer socket address (`ip:port`).
@@ -40,8 +44,14 @@ pub struct NodeConfig {
     pub name: String,
     /// Index of this validator inside `genesis.json`.
     pub validator_index: usize,
-    /// Hex-encoded 8-byte little-endian deterministic seed (testnet) or 32-byte secret key bytes.
+    /// Hex-encoded 32-byte Commonware Ed25519 P2P private key.
     pub consensus_key_hex: String,
+    /// Hex-encoded 32-byte Ed25519 seed for the validator hybrid PQ vote keypair.
+    pub hybrid_ed_seed_hex: String,
+    /// Hex-encoded 32-byte ML-DSA-65 seed for the validator hybrid PQ vote keypair.
+    pub hybrid_pq_seed_hex: String,
+    /// Hex-encoded 72-byte concatenated seeds (`sk_seed[24] || sk_prf[24] || pk_seed[24]`) for `SLH-DSA-SHA2-192s`.
+    pub slh_seed_hex: String,
     /// Local P2P socket bind address.
     pub listen_addr: String,
     /// Directory storing `state.redb`, `blocks.redb`, and Simplex journals.
@@ -196,6 +206,24 @@ pub fn generate_local_testnet(
         let seed = idx as u64;
         let priv_key = cw_ed25519::PrivateKey::from_seed(seed);
         let pub_key = priv_key.public_key();
+        let val_seed = u8::try_from(idx).map_err(|_| "validator index overflow".to_owned())?;
+        let mut hybrid_ed_seed = [0_u8; 32];
+        hybrid_ed_seed[0] = val_seed.wrapping_add(11);
+        let mut hybrid_pq_seed = [0_u8; 32];
+        hybrid_pq_seed[0] = val_seed.wrapping_add(111);
+        let hybrid_kp = HybridKeypair::from_seeds(hybrid_ed_seed, hybrid_pq_seed)
+            .map_err(|e| format!("validator hybrid keygen: {e}"))?;
+
+        let slh_seed_a = [val_seed.wrapping_add(21); SLH_SEED_PART_LEN];
+        let slh_seed_b = [val_seed.wrapping_add(22); SLH_SEED_PART_LEN];
+        let slh_seed_c = [val_seed.wrapping_add(23); SLH_SEED_PART_LEN];
+        let slh_kp = SlhKeypair::from_seeds(slh_seed_a, slh_seed_b, slh_seed_c)
+            .map_err(|e| format!("validator slh keygen: {e}"))?;
+        let mut slh_seed_all = Vec::with_capacity(SLH_SEED_PART_LEN * 3);
+        slh_seed_all.extend_from_slice(&slh_seed_a);
+        slh_seed_all.extend_from_slice(&slh_seed_b);
+        slh_seed_all.extend_from_slice(&slh_seed_c);
+
         let addr = format!("127.0.0.1:{port}");
         let name = format!("node{idx}");
         let proposer = AccountId::from_policy(bucket_policy);
@@ -203,6 +231,8 @@ pub fn generate_local_testnet(
         validators.push(ValidatorGenesisEntry {
             name: name.clone(),
             consensus_pubkey_hex: encode_hex(pub_key.encode().as_ref()),
+            hybrid_pubkey_hex: encode_hex(&hybrid_kp.public_key().to_bytes()),
+            slh_pubkey_hex: encode_hex(slh_kp.public_key().as_bytes()),
             proposer,
             address: addr.clone(),
         });
@@ -217,6 +247,9 @@ pub fn generate_local_testnet(
                 name,
                 validator_index: idx,
                 consensus_key_hex: encode_hex(priv_key.encode().as_ref()),
+                hybrid_ed_seed_hex: encode_hex(&hybrid_ed_seed),
+                hybrid_pq_seed_hex: encode_hex(&hybrid_pq_seed),
+                slh_seed_hex: encode_hex(&slh_seed_all),
                 listen_addr: addr,
                 data_dir: data_dir.display().to_string(),
                 genesis_path: genesis_path_str.clone(),
@@ -265,6 +298,34 @@ mod tests {
         assert_eq!(
             decode_hex_32(&node0.consensus_key_hex).expect("sk").len(),
             32
+        );
+        assert_eq!(
+            decode_hex_32(&node0.hybrid_ed_seed_hex)
+                .expect("hybrid_ed")
+                .len(),
+            32
+        );
+        assert_eq!(
+            decode_hex_32(&node0.hybrid_pq_seed_hex)
+                .expect("hybrid_pq")
+                .len(),
+            32
+        );
+        assert_eq!(
+            decode_hex(&node0.slh_seed_hex).expect("slh_seed").len(),
+            SLH_SEED_PART_LEN * 3
+        );
+        assert_eq!(
+            decode_hex(&generated.validators[0].hybrid_pubkey_hex)
+                .expect("hybrid_pk")
+                .len(),
+            centrium_crypto::ED25519_PK_LEN + centrium_crypto::MLDSA65_PK_LEN
+        );
+        assert_eq!(
+            decode_hex(&generated.validators[0].slh_pubkey_hex)
+                .expect("slh_pk")
+                .len(),
+            centrium_crypto::SLH_PK_LEN
         );
 
         let _ = fs::remove_dir_all(&dir);

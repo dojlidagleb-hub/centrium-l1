@@ -4,27 +4,36 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use centrium_crypto::{SlhKeypair, SlhPublicKey, verify_slh};
 use centrium_state::{BlockOutcome, StateBatch, StateStore};
 use centrium_types::{AccountId, Block, Hash32, SignedTx};
 use commonware_actor::Feedback;
 use commonware_codec::Encode;
 use commonware_consensus::simplex::{self, Plan, types::Activity, types::Context};
 use commonware_consensus::types::{Round, View};
-use commonware_consensus::{Automaton, CertifiableAutomaton, Relay, Reporter, Viewable};
+use commonware_consensus::{Automaton, CertifiableAutomaton, Relay, Reporter};
 use commonware_cryptography::PublicKey;
 use commonware_cryptography::sha256::Digest as Sha256Digest;
 use commonware_p2p::{Receiver, Recipients, Sender};
 use commonware_runtime::{Clock, ContextCell, Handle, IoBuf, Metrics, Spawner, spawn_cell};
 use commonware_utils::channel::fallible::OneshotExt;
 use commonware_utils::channel::{mpsc, oneshot, watch};
+use commonware_utils::{Faults, N3f1};
 use futures::FutureExt;
-use tracing::{debug, trace, warn};
+use tracing::{debug, info, trace, warn};
 
 use crate::block_store::BlockStore;
 use crate::builder::{build_block_with_base, verify_block, verify_block_with_base};
+use crate::checkpoint::{
+    SlhCheckpoint, SlhCheckpointBody, SlhCheckpointSignature, should_checkpoint,
+};
 use crate::error::ConsensusError;
+use crate::fault_proof::FaultProof;
 use crate::limits::BlockLimits;
+use crate::pq_scheme::HybridVoteScheme;
 use crate::wire::{BlockNetMsg, digest_to_hash32, hash32_to_digest};
+
+const MAX_PENDING_CHECKPOINT_BODIES: usize = 32;
 
 /// Abstraction over transaction candidate selection and post-commit pruning.
 pub trait TxPool: Clone + Send + Sync + 'static {
@@ -100,6 +109,66 @@ pub struct FinalitySnapshot {
     pub tx_count: usize,
 }
 
+/// Extracts an attributable [`FaultProof`] from Simplex equivocation activity.
+pub trait FaultExtractor<S: simplex::scheme::Scheme<Sha256Digest>>: Send + Sync + 'static {
+    /// Converts a conflicting vote `Activity` into a verified [`FaultProof`] when supported by `S`.
+    fn extract(&self, activity: &Activity<S, Sha256Digest>) -> Option<FaultProof>;
+}
+
+/// Fault extractor for [`HybridVoteScheme`] (`Ed25519 + ML-DSA-65` double-vote proofs).
+#[derive(Clone)]
+pub struct HybridFaultExtractor {
+    scheme: HybridVoteScheme,
+}
+
+impl HybridFaultExtractor {
+    /// Wraps a validator committee [`HybridVoteScheme`] to authenticate equivocation evidence.
+    pub fn new(scheme: HybridVoteScheme) -> Self {
+        Self { scheme }
+    }
+}
+
+impl FaultExtractor<HybridVoteScheme> for HybridFaultExtractor {
+    fn extract(&self, activity: &Activity<HybridVoteScheme, Sha256Digest>) -> Option<FaultProof> {
+        FaultProof::from_activity(activity, &self.scheme)
+    }
+}
+
+/// Configuration for periodic and epoch-boundary `2f+1` `SLH-DSA-SHA2-192s` finality checkpoints.
+#[derive(Clone)]
+pub struct CheckpointConfig {
+    /// Network chain identifier bound into checkpoint prehashes.
+    pub chain_id: u64,
+    /// Base consensus epoch index.
+    pub epoch: u64,
+    /// Periodic checkpoint cadence in blocks (`SLH_CHECKPOINT_INTERVAL = 3_600` in v0.1).
+    pub checkpoint_interval: u64,
+    /// Optional fixed epoch length; heights divisible by `len > 0` trigger epoch-boundary checkpoints.
+    pub epoch_length: Option<u64>,
+    /// Index of this validator inside `validator_slh_keys`.
+    pub local_signer_index: u32,
+    /// Local validator `SLH-DSA-SHA2-192s` signing keypair.
+    pub local_slh_keypair: Arc<SlhKeypair>,
+    /// Ordered validator `SLH-DSA-SHA2-192s` public keys matching committee order.
+    pub validator_slh_keys: Vec<SlhPublicKey>,
+    /// Whether storing an SLH checkpoint automatically prunes old finalization certs `< last_slh_height - 1`.
+    pub auto_prune_certificates: bool,
+}
+
+impl std::fmt::Debug for CheckpointConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckpointConfig")
+            .field("chain_id", &self.chain_id)
+            .field("epoch", &self.epoch)
+            .field("checkpoint_interval", &self.checkpoint_interval)
+            .field("epoch_length", &self.epoch_length)
+            .field("local_signer_index", &self.local_signer_index)
+            .field("validator_count", &self.validator_slh_keys.len())
+            .field("auto_prune_certificates", &self.auto_prune_certificates)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Configuration for [`CentriumApp`].
 #[derive(Debug, Clone)]
 pub struct CentriumAppConfig {
@@ -115,12 +184,17 @@ pub struct CentriumAppConfig {
     pub max_block_msg_bytes: usize,
     /// Deterministic map from encoded consensus validator `PublicKey` bytes to on-chain `AccountId`.
     pub proposer_by_pk: BTreeMap<Vec<u8>, AccountId>,
+    /// Optional `SLH-DSA` checkpointing and safe certificate pruning configuration.
+    pub checkpoint: Option<CheckpointConfig>,
 }
 
 impl CentriumAppConfig {
     /// Builds a configuration with default limits and 1s cadence from validator key mappings.
     pub fn new(proposer_by_pk: BTreeMap<Vec<u8>, AccountId>, limits: BlockLimits) -> Self {
-        let max_block_msg_bytes = limits.max_block_bytes.saturating_add(16 * 1024);
+        let max_block_msg_bytes = limits
+            .max_block_bytes
+            .saturating_add(16 * 1024)
+            .max(512 * 1024);
         Self {
             block_interval_ms: 1_000,
             limits,
@@ -128,6 +202,7 @@ impl CentriumAppConfig {
             max_pending_blocks: 16_384,
             max_block_msg_bytes,
             proposer_by_pk,
+            checkpoint: None,
         }
     }
 }
@@ -156,11 +231,13 @@ enum AppCommand<P: PublicKey> {
         view: View,
         cert_bytes: Vec<u8>,
     },
+    FaultDetected(FaultProof),
 }
 
 /// Mailbox implementing Simplex [`Automaton`], [`CertifiableAutomaton`], [`Relay`], and [`Reporter`].
 pub struct CentriumMailbox<S: simplex::scheme::Scheme<Sha256Digest>> {
     sender: mpsc::UnboundedSender<AppCommand<S::PublicKey>>,
+    fault_extractor: Option<Arc<dyn FaultExtractor<S>>>,
     _scheme: PhantomData<fn() -> S>,
 }
 
@@ -168,6 +245,7 @@ impl<S: simplex::scheme::Scheme<Sha256Digest>> Clone for CentriumMailbox<S> {
     fn clone(&self) -> Self {
         Self {
             sender: self.sender.clone(),
+            fault_extractor: self.fault_extractor.clone(),
             _scheme: PhantomData,
         }
     }
@@ -267,25 +345,15 @@ impl<S: simplex::scheme::Scheme<Sha256Digest>> Reporter for CentriumMailbox<S> {
                     cert_bytes,
                 })
             }
-            Activity::ConflictingNotarize(ev) => {
-                warn!(
-                    view = ev.view().get(),
-                    "simplex reported conflicting notarize"
-                );
-                Feedback::Ok
-            }
-            Activity::ConflictingFinalize(ev) => {
-                warn!(
-                    view = ev.view().get(),
-                    "simplex reported conflicting finalize"
-                );
-                Feedback::Ok
-            }
-            Activity::NullifyFinalize(ev) => {
-                warn!(
-                    view = ev.view().get(),
-                    "simplex reported nullify-finalize conflict"
-                );
+            ev @ (Activity::ConflictingNotarize(_)
+            | Activity::ConflictingFinalize(_)
+            | Activity::NullifyFinalize(_)) => {
+                if let Some(extractor) = &self.fault_extractor
+                    && let Some(proof) = extractor.extract(&ev)
+                {
+                    return self.send_cmd(AppCommand::FaultDetected(proof));
+                }
+                warn!("simplex reported equivocation conflict");
                 Feedback::Ok
             }
             other => {
@@ -363,6 +431,9 @@ where
     pending_verifies: Vec<PendingVerify<P>>,
     pending_certifies: Vec<PendingCertify>,
     propose_wake_at_ms: Option<u64>,
+
+    checkpoint_partials: BTreeMap<SlhCheckpointBody, BTreeMap<u32, SlhCheckpointSignature>>,
+    completed_checkpoints: BTreeSet<u64>,
 }
 
 impl<E, P, T, Snd, Rcv> CentriumApp<E, P, T, Snd, Rcv>
@@ -391,7 +462,44 @@ where
         ),
         ConsensusError,
     > {
-        let (finalized_height, finalized_hash, finalized_state_root, finalized_ts_ms, tx_count) = {
+        Self::new_with_fault_extractor(
+            context,
+            store,
+            block_store,
+            tx_pool,
+            block_net,
+            config,
+            None,
+        )
+    }
+
+    /// Creates a [`CentriumApp`] actor with an optional attributable [`FaultExtractor`].
+    #[allow(clippy::type_complexity)]
+    pub fn new_with_fault_extractor<S: simplex::scheme::Scheme<Sha256Digest, PublicKey = P>>(
+        context: E,
+        store: Arc<Mutex<StateStore>>,
+        block_store: Arc<Mutex<BlockStore>>,
+        tx_pool: T,
+        block_net: (Snd, Rcv),
+        config: CentriumAppConfig,
+        fault_extractor: Option<Arc<dyn FaultExtractor<S>>>,
+    ) -> Result<
+        (
+            Self,
+            CentriumMailbox<S>,
+            watch::Receiver<FinalitySnapshot>,
+            FinalitySnapshot,
+        ),
+        ConsensusError,
+    > {
+        let (
+            finalized_height,
+            finalized_hash,
+            finalized_state_root,
+            finalized_ts_ms,
+            tx_count,
+            last_slh_height,
+        ) = {
             let bs = block_store
                 .lock()
                 .map_err(|_| ConsensusError::Storage("block_store mutex poisoned".to_owned()))?;
@@ -399,12 +507,14 @@ where
             let blk = bs
                 .get_block_by_hash(&hash)?
                 .ok_or_else(|| ConsensusError::InvalidBlockStore("missing tip block".to_owned()))?;
+            let last_slh = bs.last_slh_height()?;
             (
                 h,
                 hash,
                 blk.header.state_root,
                 blk.header.timestamp_ms,
                 blk.txs.len(),
+                last_slh,
             )
         };
         {
@@ -428,10 +538,15 @@ where
         };
         let valid_proposers: BTreeSet<AccountId> =
             config.proposer_by_pk.values().copied().collect();
+        let mut completed_checkpoints = BTreeSet::new();
+        if let Some(h) = last_slh_height {
+            completed_checkpoints.insert(h);
+        }
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (finality_tx, finality_rx) = watch::channel(initial_snapshot);
         let mailbox = CentriumMailbox {
             sender: cmd_tx,
+            fault_extractor,
             _scheme: PhantomData,
         };
 
@@ -458,6 +573,8 @@ where
             pending_verifies: Vec::new(),
             pending_certifies: Vec::new(),
             propose_wake_at_ms: None,
+            checkpoint_partials: BTreeMap::new(),
+            completed_checkpoints,
         };
 
         Ok((app, mailbox, finality_rx, initial_snapshot))
@@ -591,6 +708,20 @@ where
                     self.finalized_targets.push(hash);
                 }
             }
+            AppCommand::FaultDetected(proof) => {
+                if let Ok(bs) = self.block_store.lock() {
+                    match bs.put_fault_proof(&proof) {
+                        Ok(seq) => info!(
+                            seq,
+                            offender = proof.offender,
+                            epoch = proof.epoch,
+                            view = proof.view,
+                            "persisted double-vote fault proof"
+                        ),
+                        Err(err) => warn!(?err, "failed persisting double-vote fault proof"),
+                    }
+                }
+            }
         }
         self.try_advance();
     }
@@ -657,7 +788,186 @@ where
                 }
                 self.try_advance();
             }
+            BlockNetMsg::SlhCheckpointPartial { body, signature } => {
+                self.handle_slh_checkpoint_partial(body, signature);
+            }
+            BlockNetMsg::SlhCheckpoint(checkpoint) => {
+                self.handle_slh_checkpoint(checkpoint);
+            }
         }
+    }
+
+    fn maybe_emit_slh_checkpoint(&mut self, height: u64, block_hash: Hash32, state_root: Hash32) {
+        let Some(cfg) = self.config.checkpoint.as_ref() else {
+            return;
+        };
+        if height == 0 || self.completed_checkpoints.contains(&height) {
+            return;
+        }
+        let is_epoch_boundary = cfg
+            .epoch_length
+            .is_some_and(|len| len > 0 && height.is_multiple_of(len));
+        if !should_checkpoint(height, cfg.checkpoint_interval, is_epoch_boundary) {
+            return;
+        }
+        let epoch = match cfg.epoch_length {
+            Some(len) if len > 0 => cfg.epoch.saturating_add(height / len),
+            _ => cfg.epoch,
+        };
+        let body = SlhCheckpointBody {
+            chain_id: cfg.chain_id,
+            epoch,
+            height,
+            block_hash,
+            state_root,
+            is_epoch_boundary,
+        };
+        let sig = match SlhCheckpoint::sign_partial(
+            &body,
+            cfg.local_signer_index,
+            &cfg.local_slh_keypair,
+        ) {
+            Ok(sig) => sig,
+            Err(err) => {
+                warn!(?err, height, "failed signing SLH checkpoint partial");
+                return;
+            }
+        };
+        let wire_msg = BlockNetMsg::SlhCheckpointPartial {
+            body,
+            signature: sig.clone(),
+        }
+        .encode();
+        let _ = self.block_tx.send(Recipients::All, wire_msg, true);
+        self.record_checkpoint_partial(body, sig);
+    }
+
+    fn handle_slh_checkpoint_partial(
+        &mut self,
+        body: SlhCheckpointBody,
+        signature: SlhCheckpointSignature,
+    ) {
+        let Some(cfg) = self.config.checkpoint.as_ref() else {
+            return;
+        };
+        if body.chain_id != cfg.chain_id
+            || body.height == 0
+            || self.completed_checkpoints.contains(&body.height)
+        {
+            return;
+        }
+        let Ok(idx) = usize::try_from(signature.signer) else {
+            return;
+        };
+        let Some(pk) = cfg.validator_slh_keys.get(idx) else {
+            return;
+        };
+        if self
+            .checkpoint_partials
+            .get(&body)
+            .is_some_and(|m| m.contains_key(&signature.signer))
+        {
+            return;
+        }
+        let Ok(m_prime) = body.signing_prehash(pk) else {
+            return;
+        };
+        if verify_slh(pk, &m_prime, &signature.signature).is_err() {
+            warn!(
+                signer = signature.signer,
+                height = body.height,
+                "dropping invalid SLH checkpoint partial signature"
+            );
+            return;
+        }
+        self.record_checkpoint_partial(body, signature);
+    }
+
+    fn record_checkpoint_partial(
+        &mut self,
+        body: SlhCheckpointBody,
+        signature: SlhCheckpointSignature,
+    ) {
+        let Some(cfg) = self.config.checkpoint.as_ref() else {
+            return;
+        };
+        if cfg.validator_slh_keys.is_empty() || self.completed_checkpoints.contains(&body.height) {
+            return;
+        }
+        let quorum = N3f1::quorum(cfg.validator_slh_keys.len() as u32) as usize;
+        let partials: Vec<SlhCheckpointSignature> = {
+            let entry = self.checkpoint_partials.entry(body).or_default();
+            entry.insert(signature.signer, signature);
+            if entry.len() < quorum {
+                while self.checkpoint_partials.len() > MAX_PENDING_CHECKPOINT_BODIES {
+                    let Some(oldest) = self.checkpoint_partials.keys().next().copied() else {
+                        break;
+                    };
+                    self.checkpoint_partials.remove(&oldest);
+                }
+                return;
+            }
+            entry.values().cloned().collect()
+        };
+
+        let ckpt = match SlhCheckpoint::assemble(body, &partials, &cfg.validator_slh_keys) {
+            Ok(ckpt) => ckpt,
+            Err(err) => {
+                warn!(
+                    ?err,
+                    height = body.height,
+                    "failed assembling SLH checkpoint"
+                );
+                return;
+            }
+        };
+
+        if let Ok(bs) = self.block_store.lock() {
+            if let Err(err) = bs.put_slh_checkpoint(&ckpt) {
+                warn!(
+                    ?err,
+                    height = body.height,
+                    "failed persisting SLH checkpoint"
+                );
+                return;
+            }
+            if cfg.auto_prune_certificates {
+                let _ = bs.prune_certificates_below(body.height);
+            }
+        }
+        self.completed_checkpoints.insert(body.height);
+        self.checkpoint_partials
+            .retain(|k, _| k.height > body.height);
+        let wire_msg = BlockNetMsg::SlhCheckpoint(ckpt).encode();
+        let _ = self.block_tx.send(Recipients::All, wire_msg, true);
+    }
+
+    fn handle_slh_checkpoint(&mut self, checkpoint: SlhCheckpoint) {
+        let Some(cfg) = self.config.checkpoint.as_ref() else {
+            return;
+        };
+        let height = checkpoint.body.height;
+        if checkpoint.body.chain_id != cfg.chain_id
+            || height == 0
+            || self.completed_checkpoints.contains(&height)
+        {
+            return;
+        }
+        if !checkpoint.verify(&cfg.validator_slh_keys) {
+            warn!(height, "dropping invalid SLH checkpoint certificate");
+            return;
+        }
+        if let Ok(bs) = self.block_store.lock() {
+            if let Err(err) = bs.put_slh_checkpoint(&checkpoint) {
+                warn!(?err, height, "failed storing remote SLH checkpoint");
+                return;
+            }
+            if cfg.auto_prune_certificates {
+                let _ = bs.prune_certificates_below(height);
+            }
+        }
+        self.completed_checkpoints.insert(height);
+        self.checkpoint_partials.retain(|k, _| k.height > height);
     }
 
     fn has_block_local(&self, hash: &Hash32) -> bool {
@@ -831,6 +1141,18 @@ where
                         timestamp_ms: blk.header.timestamp_ms,
                         tx_count: blk.txs.len(),
                     });
+                    self.maybe_emit_slh_checkpoint(blk.header.height, blk_hash, outcome.state_root);
+                    if self
+                        .config
+                        .checkpoint
+                        .as_ref()
+                        .is_some_and(|c| c.auto_prune_certificates)
+                        && let Ok(bs) = self.block_store.lock()
+                        && let Ok(Some(last_slh)) = bs.last_slh_height()
+                        && blk.header.height.saturating_add(1) < last_slh
+                    {
+                        let _ = bs.prune_certificates_below(last_slh);
+                    }
                     progressed = true;
                 }
             }

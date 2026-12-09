@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use centrium_consensus::{
-    BLOCK_CHANNEL, BlockLimits, BlockStore, SimplexNodeConfig, spawn_ed25519_simplex_node,
+    BLOCK_CHANNEL, BlockLimits, BlockStore, SimplexNodeConfig, spawn_hybrid_pq_simplex_node,
+};
+use centrium_crypto::{
+    HybridKeypair, HybridPublicKey, SLH_SEED_PART_LEN, SlhKeypair, SlhPublicKey,
 };
 use centrium_state::StateStore;
 use centrium_types::AccountId;
@@ -20,10 +23,10 @@ use commonware_runtime::tokio::{Config as TokioConfig, Runner as TokioRunner};
 use commonware_runtime::{Quota, Runner as _, Supervisor as _};
 use commonware_stream::cups::{self, Cups};
 use commonware_stream::sake::{self, Sake};
-use commonware_utils::ordered::{Map, Set};
+use commonware_utils::ordered::Map;
 use tracing::info;
 
-use crate::genesis::{GenesisFile, NodeConfig, decode_hex_32, encode_hex};
+use crate::genesis::{GenesisFile, NodeConfig, decode_hex, decode_hex_32, encode_hex};
 use crate::mempool::{MempoolConfig, SharedMempool};
 
 const P2P_NAMESPACE: &[u8] = b"CENTRIUM-P2P-V01";
@@ -52,28 +55,75 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
         ));
     }
 
+    let hybrid_ed_seed = decode_hex_32(&config.hybrid_ed_seed_hex)?;
+    let hybrid_pq_seed = decode_hex_32(&config.hybrid_pq_seed_hex)?;
+    let local_hybrid = Arc::new(
+        HybridKeypair::from_seeds(hybrid_ed_seed, hybrid_pq_seed)
+            .map_err(|e| format!("invalid validator hybrid keypair seeds: {e}"))?,
+    );
+    let expected_hybrid_hex = &genesis_file.validators[config.validator_index].hybrid_pubkey_hex;
+    let actual_hybrid_hex = encode_hex(&local_hybrid.public_key().to_bytes());
+    if &actual_hybrid_hex != expected_hybrid_hex {
+        return Err(format!(
+            "node hybrid public key != genesis validator[{idx}]",
+            idx = config.validator_index
+        ));
+    }
+
+    let slh_seed_raw = decode_hex(&config.slh_seed_hex)?;
+    if slh_seed_raw.len() != SLH_SEED_PART_LEN * 3 {
+        return Err(format!(
+            "invalid slh_seed_hex length {}, expected {}",
+            slh_seed_raw.len(),
+            SLH_SEED_PART_LEN * 3
+        ));
+    }
+    let mut slh_a = [0_u8; SLH_SEED_PART_LEN];
+    let mut slh_b = [0_u8; SLH_SEED_PART_LEN];
+    let mut slh_c = [0_u8; SLH_SEED_PART_LEN];
+    slh_a.copy_from_slice(&slh_seed_raw[..SLH_SEED_PART_LEN]);
+    slh_b.copy_from_slice(&slh_seed_raw[SLH_SEED_PART_LEN..SLH_SEED_PART_LEN * 2]);
+    slh_c.copy_from_slice(&slh_seed_raw[SLH_SEED_PART_LEN * 2..]);
+    let local_slh = Arc::new(
+        SlhKeypair::from_seeds(slh_a, slh_b, slh_c)
+            .map_err(|e| format!("invalid validator SLH keypair seeds: {e}"))?,
+    );
+    let expected_slh_hex = &genesis_file.validators[config.validator_index].slh_pubkey_hex;
+    let actual_slh_hex = encode_hex(local_slh.public_key().as_bytes());
+    if &actual_slh_hex != expected_slh_hex {
+        return Err(format!(
+            "node SLH public key != genesis validator[{idx}]",
+            idx = config.validator_index
+        ));
+    }
+
     let listen_addr: SocketAddr = config
         .listen_addr
         .parse()
         .map_err(|e| format!("invalid listen_addr '{}': {e}", config.listen_addr))?;
 
-    let mut pubkeys = Vec::with_capacity(genesis_file.validators.len());
+    let mut validators = Vec::with_capacity(genesis_file.validators.len());
     let mut peer_addrs = Vec::with_capacity(genesis_file.validators.len());
     let mut proposer_by_pk: BTreeMap<Vec<u8>, AccountId> = BTreeMap::new();
     for val in &genesis_file.validators {
         let pk_bytes = decode_hex_32(&val.consensus_pubkey_hex)?;
         let pk = cw_ed25519::PublicKey::decode(Copying(pk_bytes.as_slice()))
             .map_err(|e| format!("invalid validator pubkey '{}': {e}", val.name))?;
+        let hybrid_pk_bytes = decode_hex(&val.hybrid_pubkey_hex)?;
+        let hybrid_pk = HybridPublicKey::from_bytes(&hybrid_pk_bytes)
+            .map_err(|e| format!("invalid validator hybrid pubkey '{}': {e}", val.name))?;
+        let slh_pk_bytes = decode_hex(&val.slh_pubkey_hex)?;
+        let slh_pk = SlhPublicKey::from_bytes(&slh_pk_bytes)
+            .map_err(|e| format!("invalid validator slh pubkey '{}': {e}", val.name))?;
         let addr: SocketAddr = val
             .address
             .parse()
             .map_err(|e| format!("invalid peer address '{}': {e}", val.address))?;
         proposer_by_pk.insert(pk.encode().to_vec(), val.proposer);
-        pubkeys.push(pk.clone());
+        validators.push((pk.clone(), hybrid_pk, slh_pk));
         peer_addrs.push((pk, Address::Symmetric(addr)));
     }
 
-    let participants = Set::try_from(pubkeys).map_err(|e| format!("participant set: {e}"))?;
     let peer_map = Map::try_from(peer_addrs).map_err(|e| format!("peer map: {e}"))?;
 
     let data_dir = Path::new(&config.data_dir);
@@ -108,6 +158,11 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
     {
         return Err("state store initialized without block store genesis".to_owned());
     }
+
+    let genesis_hash = block_store
+        .genesis_hash()
+        .map_err(|e| format!("read genesis hash: {e}"))?;
+    let chain_id = genesis_file.genesis.params.chain_id;
 
     let store = Arc::new(Mutex::new(store));
     let block_store = Arc::new(Mutex::new(block_store));
@@ -162,12 +217,16 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
             ..Default::default()
         };
 
-        let mut handle = spawn_ed25519_simplex_node(
+        let (mut handle, _scheme) = spawn_hybrid_pq_simplex_node(
             context
                 .child("validator")
                 .with_attribute("idx", config.validator_index),
-            participants,
-            priv_key,
+            chain_id,
+            genesis_hash,
+            validators,
+            priv_key.public_key(),
+            local_hybrid,
+            local_slh,
             oracle,
             store,
             block_store,
@@ -179,7 +238,7 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
             resolver_net,
             block_net,
         )
-        .map_err(|e| format!("failed spawning Simplex node: {e}"))?;
+        .map_err(|e| format!("failed spawning Hybrid PQ Simplex node: {e}"))?;
 
         let init = handle.initial_snapshot;
         println!(

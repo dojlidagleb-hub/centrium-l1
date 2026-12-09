@@ -36,11 +36,12 @@ pub use pq_scheme::{
     VoteVerifySnapshot, vote_prehash,
 };
 pub use simplex_app::{
-    CentriumApp, CentriumAppConfig, CentriumMailbox, FinalitySnapshot, NoopTxPool, SharedTxQueue,
-    TxPool,
+    CentriumApp, CentriumAppConfig, CentriumMailbox, CheckpointConfig, FaultExtractor,
+    FinalitySnapshot, HybridFaultExtractor, NoopTxPool, SharedTxQueue, TxPool,
 };
 pub use simplex_runner::{
-    SimplexNodeConfig, SimplexNodeHandle, spawn_ed25519_simplex_node, spawn_simplex_node,
+    SimplexNodeConfig, SimplexNodeHandle, spawn_ed25519_simplex_node, spawn_hybrid_pq_simplex_node,
+    spawn_simplex_node,
 };
 pub use staking::{
     SlashOutcome, UnbondingEntry, VALIDATOR_MIN_UNBOND_MS, VALIDATOR_MIN_UNBOND_SECS,

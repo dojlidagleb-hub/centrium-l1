@@ -3,8 +3,9 @@ use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use centrium_crypto::{HybridKeypair, HybridPublicKey, SlhKeypair, SlhPublicKey};
 use centrium_state::StateStore;
-use centrium_types::AccountId;
+use centrium_types::{AccountId, Hash32};
 use commonware_consensus::simplex::config::{Config as SimplexConfig, SkipBudget, SkipPolicy};
 use commonware_consensus::simplex::scheme::{self, ed25519 as simplex_ed25519};
 use commonware_consensus::simplex::{Engine, ForwardPolicy, elector};
@@ -22,9 +23,15 @@ use commonware_utils::ordered::Set;
 use rand_core::CryptoRng;
 
 use crate::block_store::BlockStore;
+use crate::checkpoint::SLH_CHECKPOINT_INTERVAL;
+use crate::elector::FisherYatesRoundRobin;
 use crate::error::ConsensusError;
 use crate::limits::BlockLimits;
-use crate::simplex_app::{CentriumApp, CentriumAppConfig, FinalitySnapshot, TxPool};
+use crate::pq_scheme::HybridVoteScheme;
+use crate::simplex_app::{
+    CentriumApp, CentriumAppConfig, CheckpointConfig, FaultExtractor, FinalitySnapshot,
+    HybridFaultExtractor, TxPool,
+};
 use crate::wire::hash32_to_digest;
 
 /// Configuration for running a Centrium L1 Simplex consensus validator node.
@@ -56,6 +63,10 @@ pub struct SimplexNodeConfig {
     pub mailbox_size: usize,
     /// Deterministic block gas/byte limits enforcing `Lane0` reserves.
     pub limits: BlockLimits,
+    /// Whether Simplex keeps historical vote tracking enabled (`true` for M6 equivocation attribution).
+    pub track_historical_votes: bool,
+    /// Optional `SLH-DSA` finality checkpointing and safe certificate pruning configuration.
+    pub checkpoint: Option<CheckpointConfig>,
 }
 
 impl Default for SimplexNodeConfig {
@@ -74,6 +85,8 @@ impl Default for SimplexNodeConfig {
             view_retention: ViewDelta::new(256),
             mailbox_size: 1_024,
             limits: BlockLimits::default(),
+            track_historical_votes: true,
+            checkpoint: None,
         }
     }
 }
@@ -125,6 +138,56 @@ where
     BS: Sender<PublicKey = S::PublicKey>,
     BR: Receiver<PublicKey = S::PublicKey>,
 {
+    spawn_simplex_node_internal(
+        context,
+        scheme,
+        elector,
+        blocker,
+        store,
+        block_store,
+        tx_pool,
+        proposer_by_pk,
+        cfg,
+        vote_net,
+        cert_net,
+        resolver_net,
+        block_net,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn spawn_simplex_node_internal<E, S, L, B, T, VS, VR, CS, CR, RS, RR, BS, BR>(
+    context: E,
+    scheme: S,
+    elector: L,
+    blocker: B,
+    store: Arc<Mutex<StateStore>>,
+    block_store: Arc<Mutex<BlockStore>>,
+    tx_pool: T,
+    proposer_by_pk: BTreeMap<Vec<u8>, AccountId>,
+    cfg: SimplexNodeConfig,
+    vote_net: (VS, VR),
+    cert_net: (CS, CR),
+    resolver_net: (RS, RR),
+    block_net: (BS, BR),
+    fault_extractor: Option<Arc<dyn FaultExtractor<S>>>,
+) -> Result<SimplexNodeHandle, ConsensusError>
+where
+    E: Clock + CryptoRng + Spawner + Storage + Metrics,
+    S: scheme::Scheme<Sha256Digest>,
+    L: elector::Config<S>,
+    B: Blocker<PublicKey = S::PublicKey>,
+    T: TxPool,
+    VS: Sender<PublicKey = S::PublicKey>,
+    VR: Receiver<PublicKey = S::PublicKey>,
+    CS: Sender<PublicKey = S::PublicKey>,
+    CR: Receiver<PublicKey = S::PublicKey>,
+    RS: Sender<PublicKey = S::PublicKey>,
+    RR: Receiver<PublicKey = S::PublicKey>,
+    BS: Sender<PublicKey = S::PublicKey>,
+    BR: Receiver<PublicKey = S::PublicKey>,
+{
     let mailbox_size = NonZeroUsize::new(cfg.mailbox_size).ok_or_else(|| {
         ConsensusError::InvalidBlockStore("mailbox_size must be non-zero".to_owned())
     })?;
@@ -149,14 +212,16 @@ where
 
     let mut app_cfg = CentriumAppConfig::new(proposer_by_pk, cfg.limits);
     app_cfg.block_interval_ms = cfg.block_interval_ms;
+    app_cfg.checkpoint = cfg.checkpoint;
 
-    let (app, mailbox, finality_rx, initial_snapshot) = CentriumApp::new::<S>(
+    let (app, mailbox, finality_rx, initial_snapshot) = CentriumApp::new_with_fault_extractor::<S>(
         context.child("centrium_app"),
         store,
         block_store,
         tx_pool,
         block_net,
         app_cfg,
+        fault_extractor,
     )?;
     let app_handle = app.start();
 
@@ -188,7 +253,7 @@ where
         fetch_timeout,
         fetch_retry_delay: cfg.fetch_retry_delay,
         forward: ForwardPolicy::Disabled,
-        track_historical_votes: false,
+        track_historical_votes: cfg.track_historical_votes,
     };
 
     let engine = Engine::new(context.child("simplex"), engine_cfg);
@@ -200,6 +265,107 @@ where
         finality_rx,
         initial_snapshot,
     })
+}
+
+/// Production launcher for M6 Stage 2 using [`HybridVoteScheme`], [`FisherYatesRoundRobin`],
+/// `SLH-DSA` checkpoints, safe certificate pruning, and attributable `FaultProof` extraction.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn spawn_hybrid_pq_simplex_node<E, B, T, VS, VR, CS, CR, RS, RR, BS, BR>(
+    context: E,
+    chain_id: u64,
+    prev_epoch_finalized_hash: Hash32,
+    mut validators: Vec<(cw_ed25519::PublicKey, HybridPublicKey, SlhPublicKey)>,
+    local_id: cw_ed25519::PublicKey,
+    local_hybrid: Arc<HybridKeypair>,
+    local_slh: Arc<SlhKeypair>,
+    blocker: B,
+    store: Arc<Mutex<StateStore>>,
+    block_store: Arc<Mutex<BlockStore>>,
+    tx_pool: T,
+    proposer_by_pk: BTreeMap<Vec<u8>, AccountId>,
+    mut cfg: SimplexNodeConfig,
+    vote_net: (VS, VR),
+    cert_net: (CS, CR),
+    resolver_net: (RS, RR),
+    block_net: (BS, BR),
+) -> Result<(SimplexNodeHandle, HybridVoteScheme), ConsensusError>
+where
+    E: Clock + CryptoRng + Spawner + Storage + Metrics,
+    B: Blocker<PublicKey = cw_ed25519::PublicKey>,
+    T: TxPool,
+    VS: Sender<PublicKey = cw_ed25519::PublicKey>,
+    VR: Receiver<PublicKey = cw_ed25519::PublicKey>,
+    CS: Sender<PublicKey = cw_ed25519::PublicKey>,
+    CR: Receiver<PublicKey = cw_ed25519::PublicKey>,
+    RS: Sender<PublicKey = cw_ed25519::PublicKey>,
+    RR: Receiver<PublicKey = cw_ed25519::PublicKey>,
+    BS: Sender<PublicKey = cw_ed25519::PublicKey>,
+    BR: Receiver<PublicKey = cw_ed25519::PublicKey>,
+{
+    validators.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+    let local_idx = validators
+        .iter()
+        .position(|(pk, _, _)| pk == &local_id)
+        .ok_or_else(|| {
+            ConsensusError::InvalidScheme(
+                "local validator P2P public key is not in committee".to_owned(),
+            )
+        })?;
+    if &validators[local_idx].2 != local_slh.public_key() {
+        return Err(ConsensusError::InvalidScheme(
+            "local SlhKeypair public key does not match validator committee entry".to_owned(),
+        ));
+    }
+    let local_signer_index = u32::try_from(local_idx)
+        .map_err(|_| ConsensusError::InvalidScheme("validator index overflow".to_owned()))?;
+
+    let hybrid_committee: Vec<(cw_ed25519::PublicKey, HybridPublicKey)> = validators
+        .iter()
+        .map(|(p2p, hybrid, _)| (p2p.clone(), hybrid.clone()))
+        .collect();
+    let validator_slh_keys: Vec<SlhPublicKey> = validators.iter().map(|(_, _, slh)| *slh).collect();
+
+    let scheme = HybridVoteScheme::signer(
+        chain_id,
+        &cfg.namespace,
+        hybrid_committee,
+        local_id,
+        local_hybrid,
+    )?;
+
+    if cfg.checkpoint.is_none() {
+        cfg.checkpoint = Some(CheckpointConfig {
+            chain_id,
+            epoch: cfg.epoch.get(),
+            checkpoint_interval: SLH_CHECKPOINT_INTERVAL,
+            epoch_length: None,
+            local_signer_index,
+            local_slh_keypair: local_slh,
+            validator_slh_keys,
+            auto_prune_certificates: true,
+        });
+    }
+
+    let elector = FisherYatesRoundRobin::new(cfg.epoch.get(), prev_epoch_finalized_hash);
+    let fault_extractor = Arc::new(HybridFaultExtractor::new(scheme.clone()));
+    let handle = spawn_simplex_node_internal(
+        context,
+        scheme.clone(),
+        elector,
+        blocker,
+        store,
+        block_store,
+        tx_pool,
+        proposer_by_pk,
+        cfg,
+        vote_net,
+        cert_net,
+        resolver_net,
+        block_net,
+        Some(fault_extractor),
+    )?;
+
+    Ok((handle, scheme))
 }
 
 /// Convenience launcher for M5 Stage 1 using Commonware's built-in Ed25519 scheme and RoundRobin.
