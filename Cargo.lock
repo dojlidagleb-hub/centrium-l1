@@ -665,6 +665,7 @@ dependencies = [
  "rand_core 0.10.1",
  "redb",
  "serde",
+ "sha2",
  "tracing",
 ]
 

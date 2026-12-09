@@ -4,7 +4,9 @@
 
 pub mod block_store;
 pub mod builder;
+pub mod elector;
 pub mod error;
+pub mod fault_proof;
 pub mod limits;
 pub mod pq_scheme;
 pub mod simplex_app;
@@ -16,7 +18,9 @@ pub use builder::{
     BuiltBlock, VerifiedBlock, build_block, build_block_with_base, verify_block,
     verify_block_with_base,
 };
+pub use elector::{FisherYatesElector, FisherYatesRoundRobin, compute_fisher_yates_permutation};
 pub use error::ConsensusError;
+pub use fault_proof::{FaultKind, FaultProof};
 pub use limits::{
     BlockLimits, DEFAULT_MAX_BLOCK_BYTES, DEFAULT_MAX_BLOCK_GAS, LANE0_MIN_BYTE_RESERVE,
     LANE0_MIN_GAS_RESERVE_BPS, tx_gas,
