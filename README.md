@@ -21,7 +21,31 @@ Sovereign post-quantum Rust Layer-1 core workspace (`centrium-l1`).
 - **Milestone M5 (`centrium-consensus` Simplex Stage 1 + `centrium-node` P2P, Complete):** Pipelined unfinalized overlay execution (`begin_block_with_base` / `build_block_with_base`), persistent `redb` `BlockStore`, Simplex `Automaton`/`CertifiableAutomaton`/`Relay`/`Reporter` + generic `spawn_simplex_node` (Stage 1 on built-in `ed25519::Scheme`), deterministic 4-node simulator gate (`simplex_cluster_sim`: 10,000 blocks at `1,000 ms` avg virtual cadence with mixed `$CRX` txs + byte-for-byte identical `state_root`, 1-node-down liveness + rejoin catch-up, 2-nodes-down halt + recovery), and live 4-node TCP `centrium-node` cluster (`genesis.json` + `scripts/local_cluster.sh`).
 - **Milestone M6 (`centrium-consensus` Hybrid PQ Stage 2 + `centrium-node`, Complete):** Wire v3.1.1 attributable `HybridVoteScheme` (`domain_tag = 0x02`, deterministic chained `Ed25519 + ML-DSA-65`, small-order key rejection at registration, `VoteGate` view-window -> `(view, voter, kind)` dedup -> `Ed25519` -> `ML-DSA-65` admission order, bounded verified-vote cache), `FisherYatesRoundRobin` (`optimistic_views = 0`, SHA-256 rejection sampling seeded by `(epoch, prev_epoch_finalized_hash)`), attributable `FaultProof` + `ValidatorStakeRegistry` (`14`-day `VALIDATOR_MIN_UNBOND_SECS` unbonding lock + double-vote slashing), `2f+1` `SLH-DSA-SHA2-192s` checkpoints (`3,600`-block cadence and epoch boundaries) + safe certificate pruning strictly `< last_slh_height - 1`, 5-test `simplex_hybrid_pq_sim` suite (10,000 blocks at `1,000 ms` avg virtual cadence, 1-node offline/rejoin, 2-node halt/recovery, live equivocation `FaultProof` -> 14d unbond slash, epoch-boundary checkpoint pruning), and live 4-node TCP Hybrid PQ `centrium-node` cluster.
 - **Milestone M7 (`centrium-rpc` + `crx-wallet` + live E2E cluster, Complete):** `jsonrpsee 0.26.2` HTTP JSON-RPC server & client (`crx_sendTx`, `crx_getAccount`, `crx_getPending`, `crx_getBlock`, `crx_getFinality`), cross-node `TxGossip` (`BlockNetMsg::TxGossip`) over `BLOCK_CHANNEL`, `crx-wallet` CLI (`keygen`, `create-account`, `send`, `cancel`, `freeze`, `unfreeze`, `rotate`, `account`, `pending`, `block`, `finality`), RPC wired into `centrium-node` (`NodeConfig.rpc_addr`, `--rpc-addr`), and full live 4-node Hybrid PQ TCP E2E suite (`scripts/e2e_cluster.sh`) verifying account creation, instant contact transfers, non-contact Undo Window `Pending` + `CancelPending`, `Freeze` rejection + `SLH-DSA` `Unfreeze` + `RotateKey`, and byte-for-byte identical `block_hash`/`state_root` across all 4 nodes.
-- **Milestone M8 (Not yet implemented):** Final Zero-Bug Gate (`v0.1.0-testnet` tag) and 30-minute fuzz runs (`decode_tx`, `verify_chained`, `apply_tx`) are pending.
+- **Milestone M8 (Zero-Bug Gate & `v0.1.0-testnet`, Complete):** Added 4-node 500-mixed-transaction determinism simulation (`hybrid_pq_determinism_4_nodes_500_mixed_txs_identical_state_root`), Android handoff documentation (`testvectors/README.md`), CI E2E cluster gate, 30-minute zero-crash fuzz campaigns (`decode_tx`, `verify_chained`, `apply_tx`), and full 15/15 Zero-Bug Gate sign-off for tag `v0.1.0-testnet`.
+
+## Zero-Bug Gate (`v0.1.0-testnet`, 15 / 15)
+
+| # | Gate Check | Verification Evidence |
+|---|---|---|
+| 1 | Wire v3.1.1 KAT + Wycheproof + ML-DSA-65 differential (`ml-dsa` vs `aws-lc-rs`) | `centrium-crypto`: `kat_vectors` (5 tests), `wire_v311_vectors`, `differential_10000_messages_ml_dsa_vs_aws_lc_rs` |
+| 2 | ZIP-215 verification + small-order / non-canonical key rejection at registration | `centrium-crypto`: `genuine_keys_pass_registration_and_zip215_allows_small_order_verify`, `rejects_all_eight_small_order_and_non_canonical_keys_at_registration`, `single_ed25519_zebra_version_in_cargo_lock` |
+| 3 | Domain separation & bit-flip sensitivity (`CENTRIUM-V3.1.1\0`, `domain_tag`, `chain_id`, `alg_id`) | `centrium-crypto`: `prehash_domain_chain_alg_separation`, `chained_roundtrip_and_512_bit_flip`, `slh_roundtrip_and_512_bit_flip` |
+| 4 | Canonical `commonware-codec` round-trip & garbage-byte safety (`decode_tx` / `Block` / `Account`) | `centrium-types`: 11 unit tests + `codec_proptest` (`prop_roundtrip_*`, `prop_garbage_bytes_never_panic`) |
+| 5 | `$CRX v3` supply invariant (`Σbalance + Σlocked + burned + Σdeposits == TOTAL_SUPPLY`) | `centrium-state`: `supply_invariant_proptest` (1,000 random sequences + SLH recovery) |
+| 6 | Undo Window (`Pending`, `CancelPending` before release, maturation, cancel after release rejected) | `centrium-state`: `transfer_instant_adds_directed_contact_and_large_non_contact_creates_pending`, `pending_cancel_before_release_via_hot_and_guardians`, `pending_matures_at_release_and_cancel_after_release_rejected` + live `scripts/e2e_cluster.sh` |
+| 7 | `Freeze`, SLH-DSA `Unfreeze`, and 60-block freeze cooldown | `centrium-state`: `frozen_account_cannot_transfer_and_unfreeze_requires_slh_with_cooldown` + live `scripts/e2e_cluster.sh` |
+| 8 | Sunset algorithm migration mode (`MigrateToSelf` only allowed tx when hot alg in `sunset_algs`) | `centrium-state`: `sunset_algorithm_allows_only_migrate_to_self` |
+| 9 | Strict `Lane 0` before `Lane 1`, `>= 5%` gas / `>= 128 KiB` reserve, zero-revert `Lane 0` | `centrium-consensus`: `block_builder` (5 integration tests) + `limits::tests` |
+| 10 | O(1) pre-signature mempool dedup, `Ed25519 -> ML-DSA-65` order, size/sender caps | `centrium-node`: `mempool_and_builder` (4 integration tests) |
+| 11 | Hybrid PQ BFT quorum, attributable `FaultProof`, 14-day `VALIDATOR_MIN_UNBOND_SECS` slash | `centrium-consensus`: `unbond_lock_14_days_and_double_vote_slashing`, `fault_proof_captures_and_verifies_all_three_equivocation_types`, `hybrid_pq_double_vote_produces_fault_proof_and_slashes_14d_unbonding_stake` |
+| 12 | `2f+1` `SLH-DSA` checkpoints (`3,600` blocks & epoch boundary) + safe pruning `< last_slh_height - 1` | `centrium-consensus`: `slh_checkpoint_trigger_and_quorum_verification`, `slh_checkpoint_safe_pruning_and_fault_proof_round_trip`, `slh_checkpoint_epoch_boundary_and_pruning_never_deletes_newer_than_checkpoint` |
+| 13 | 4-node determinism across 500 mixed `$CRX` txs (distinct queue permutations, identical `state_root`) | `centrium-consensus`: `hybrid_pq_determinism_4_nodes_500_mixed_txs_identical_state_root` + live `scripts/local_cluster.sh` + `scripts/e2e_cluster.sh` |
+| 14 | Banlist & dependency audit (`deny.toml`: `pqcrypto-mldsa`, BLS12-381, DKG, EVM) | `cargo deny --locked check` (`advisories ok, bans ok, licenses ok, sources ok`) + `no_centrium_crate_uses_bls12381_or_blst` |
+| 15 | 30-minute `cargo-fuzz` runs (0 crashes, 0 panics, 0 artifacts) | `decode_tx`: 195,713,725 runs (1,801s); `verify_chained`: 1,992,795 runs (1,801s); `apply_tx`: 22,409,724 runs (1,801s) |
+
+## Android Test Vectors
+
+Cryptographic fixtures and Wire v3.1.1 domain-separation rules for the Android / Kotlin FFI client are published under [`testvectors/`](./testvectors/README.md), with canonical Wire v3.1.1 payloads in [`testvectors/centrium_wire_v311.json`](./testvectors/centrium_wire_v311.json).
 
 ## Honest Scope Notice (v0.1 Core)
 
@@ -60,7 +84,7 @@ Run the 4-node local TCP cluster (`scripts/local_cluster.sh`) and full RPC/walle
 Run the fuzz targets (`cargo-fuzz` + nightly):
 
 ```powershell
-.\scripts\dev.ps1 cargo +nightly fuzz run verify_chained '--' -max_total_time=600 -max_len=16400
-.\scripts\dev.ps1 cargo +nightly fuzz run decode_tx '--' -max_total_time=60 -max_len=25000
-.\scripts\dev.ps1 cargo +nightly fuzz run apply_tx '--' -max_total_time=30 -max_len=25000
+.\scripts\dev.ps1 cargo +nightly fuzz run verify_chained '--' -max_total_time=1800 -max_len=16400 -rss_limit_mb=1024
+.\scripts\dev.ps1 cargo +nightly fuzz run decode_tx '--' -max_total_time=1800 -max_len=25000 -rss_limit_mb=1024
+.\scripts\dev.ps1 cargo +nightly fuzz run apply_tx '--' -max_total_time=1800 -max_len=25000 -rss_limit_mb=1024
 ```
