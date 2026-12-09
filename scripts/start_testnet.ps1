@@ -1,7 +1,7 @@
 ﻿param(
     [switch]$Share,
-    [ValidateSet('localhostrun', 'cloudflare')]
-    [string]$Provider = 'localhostrun'
+    [ValidateSet('pinggy', 'localhostrun', 'cloudflare')]
+    [string]$Provider = 'pinggy'
 )
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -82,7 +82,11 @@ try {
     Write-Host "Для остановки тестнета и туннеля нажмите Ctrl+C."
     Write-Host ""
 
-    if ($Provider -eq 'cloudflare') {
+    if ($Provider -eq 'pinggy') {
+        Write-Host "Примечание: бесплатная сессия Pinggy без регистрации работает 60 минут, затем можно перезапустить."
+        & docker run --rm --name centrium-tunnel --network container:centrium-testnet `
+            centrium-dev bash -c 'ssh -tt -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -R 0:127.0.0.1:8080 a.pinggy.io'
+    } elseif ($Provider -eq 'cloudflare') {
         & docker run --rm --name centrium-tunnel --network container:centrium-testnet `
             cloudflare/cloudflared:latest tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:8080
     } else {

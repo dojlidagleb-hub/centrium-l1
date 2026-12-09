@@ -250,6 +250,7 @@ class ExplorerState:
                 try:
                     blk = rpc_call(self.primary_rpc(), "crx_getBlock", [h], timeout=1.5)
                     if blk is not None:
+                        blk.pop("block_hex", None)
                         blocks.append(blk)
                 except Exception:
                     break
@@ -490,6 +491,16 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
 
                 if path == "/api/overview":
                     self.send_json(HTTPStatus.OK, state.get_overview())
+                    return
+
+                if path == "/api/dashboard":
+                    self.send_json(
+                        HTTPStatus.OK,
+                        {
+                            "overview": state.get_overview(),
+                            "wallets": state.list_wallets(),
+                        },
+                    )
                     return
 
                 if path == "/api/wallets":

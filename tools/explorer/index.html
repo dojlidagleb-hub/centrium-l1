@@ -520,12 +520,9 @@
 
     async function refreshAll() {
       try {
-        const [ov, wResp] = await Promise.all([
-          apiJson("/api/overview"),
-          apiJson("/api/wallets"),
-        ]);
-        renderWallets(wResp.wallets || []);
-        renderOverview(ov);
+        const data = await apiJson("/api/dashboard");
+        renderWallets(data.wallets || []);
+        renderOverview(data.overview || {});
       } catch (err) {
         document.getElementById("syncBadge").className = "badge err";
         document.getElementById("syncBadge").textContent = `Ошибка опроса: ${err.message}`;
@@ -617,7 +614,7 @@
     });
 
     refreshAll();
-    setInterval(refreshAll, 1500);
+    setInterval(refreshAll, 4000);
   </script>
 </body>
 </html>
