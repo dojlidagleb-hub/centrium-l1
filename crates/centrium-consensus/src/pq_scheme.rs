@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use bytes::BufMut;
 use centrium_crypto::{
@@ -25,8 +25,50 @@ use commonware_utils::iter::NonEmpty;
 use commonware_utils::ordered::{Quorum, Set};
 use commonware_utils::{N3f1, Participant, Widen};
 use rand_core::CryptoRng;
+use sha2::{Digest as _, Sha256};
 
 use crate::error::ConsensusError;
+
+const MAX_VERIFIED_VOTE_CACHE: usize = 4_096;
+
+#[derive(Debug, Default)]
+struct VerifiedVoteCache {
+    set: BTreeSet<[u8; 32]>,
+    order: VecDeque<[u8; 32]>,
+}
+
+impl VerifiedVoteCache {
+    fn contains(&self, key: &[u8; 32]) -> bool {
+        self.set.contains(key)
+    }
+
+    fn insert(&mut self, key: [u8; 32]) {
+        if !self.set.insert(key) {
+            return;
+        }
+        self.order.push_back(key);
+        while self.order.len() > MAX_VERIFIED_VOTE_CACHE {
+            if let Some(evicted) = self.order.pop_front() {
+                self.set.remove(&evicted);
+            }
+        }
+    }
+}
+
+fn vote_cache_key(
+    pk_hash: &[u8; PK_HASH_LEN],
+    m_prime: &[u8; 64],
+    sig: &ChainedSignature,
+) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"CRX-VOTE-VERIFIED")
+        .chain_update(pk_hash)
+        .chain_update(m_prime)
+        .chain_update(sig.sig_ed())
+        .chain_update(sig.sig_pq())
+        .finalize()
+        .into()
+}
 
 /// Canonical Wire v3.1.1 BFT vote signature (`Ed25519[64] || ML-DSA-65[3309] = 3373` bytes).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -197,6 +239,7 @@ pub struct HybridVoteScheme {
     signer: Option<(Participant, Arc<HybridKeypair>)>,
     namespace: SimplexNamespace,
     stats: Arc<VoteVerifyStats>,
+    verified_cache: Arc<Mutex<VerifiedVoteCache>>,
 }
 
 impl HybridVoteScheme {
@@ -231,6 +274,7 @@ impl HybridVoteScheme {
             signer: Some((idx, local_hybrid)),
             namespace: SimplexNamespace::new(namespace),
             stats: Arc::new(VoteVerifyStats::default()),
+            verified_cache: Arc::new(Mutex::new(VerifiedVoteCache::default())),
         })
     }
 
@@ -248,6 +292,7 @@ impl HybridVoteScheme {
             signer: None,
             namespace: SimplexNamespace::new(namespace),
             stats: Arc::new(VoteVerifyStats::default()),
+            verified_cache: Arc::new(Mutex::new(VerifiedVoteCache::default())),
         })
     }
 
@@ -285,9 +330,22 @@ impl HybridVoteScheme {
         let Ok(m_prime) = vote_prehash(self.chain_id, pk.pk_hash(), ns, &msg) else {
             return false;
         };
+        let key = vote_cache_key(pk.pk_hash(), &m_prime, &sig.0);
+        if let Ok(cache) = self.verified_cache.lock()
+            && cache.contains(&key)
+        {
+            return true;
+        }
         let res = pk.verify_chained(&m_prime, &sig.0);
         self.stats.record(&res);
-        res.is_ok()
+        if res.is_ok() {
+            if let Ok(mut cache) = self.verified_cache.lock() {
+                cache.insert(key);
+            }
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -349,7 +407,8 @@ impl Verifier for HybridVoteScheme {
         let ns = subject.namespace(&self.namespace);
         let msg = subject.message();
 
-        let mut prepared_items = Vec::with_capacity(certificate.signatures.len());
+        let mut uncached_items = Vec::with_capacity(certificate.signatures.len());
+        let mut uncached_keys = Vec::with_capacity(certificate.signatures.len());
         for (signer, sig_lazy) in certificate.signers.iter().zip(&certificate.signatures) {
             let Some(pk) = self.hybrid_keys.get(usize::from(signer)) else {
                 return false;
@@ -360,16 +419,37 @@ impl Verifier for HybridVoteScheme {
             let Ok(m_prime) = vote_prehash(self.chain_id, pk.pk_hash(), ns, &msg) else {
                 return false;
             };
-            prepared_items.push((pk, m_prime, &sig.0));
+            let key = vote_cache_key(pk.pk_hash(), &m_prime, &sig.0);
+            let is_cached = self
+                .verified_cache
+                .lock()
+                .map(|cache| cache.contains(&key))
+                .unwrap_or(false);
+            if !is_cached {
+                uncached_keys.push(key);
+                uncached_items.push((pk, m_prime, &sig.0));
+            }
         }
 
-        let Ok(results) = PreparedHybridPublicKey::verify_chained_batch(&prepared_items) else {
+        if uncached_items.is_empty() {
+            return true;
+        }
+
+        let Ok(results) = PreparedHybridPublicKey::verify_chained_batch(&uncached_items) else {
             return false;
         };
-        for res in &results {
-            self.stats.record(res);
+        let mut all_ok = true;
+        for (res, key) in results.into_iter().zip(uncached_keys) {
+            self.stats.record(&res);
+            if res.is_ok() {
+                if let Ok(mut cache) = self.verified_cache.lock() {
+                    cache.insert(key);
+                }
+            } else {
+                all_ok = false;
+            }
         }
-        results.iter().all(Result::is_ok)
+        all_ok
     }
 
     fn is_batchable() -> bool {
@@ -410,7 +490,12 @@ impl Scheme for HybridVoteScheme {
         let ns = subject.namespace(&self.namespace);
         let msg = subject.message();
         let m_prime = vote_prehash(self.chain_id, pk.pk_hash(), ns, &msg).ok()?;
-        let sig = keypair.sign_chained(&m_prime).ok()?;
+        // Deterministic FIPS 204 ML-DSA-65 signing guarantees identical bytes on Simplex retries.
+        let sig = keypair.sign_chained_deterministic(&m_prime).ok()?;
+        let key = vote_cache_key(pk.pk_hash(), &m_prime, &sig);
+        if let Ok(mut cache) = self.verified_cache.lock() {
+            cache.insert(key);
+        }
         Some(Attestation {
             signer: *idx,
             signature: HybridVoteSignature(sig).into(),
@@ -448,8 +533,8 @@ impl Scheme for HybridVoteScheme {
         let msg = subject.message();
 
         let mut invalid = BTreeSet::new();
-        let mut valid_inputs = Vec::new();
-        let mut prepared_items = Vec::new();
+        let mut verified = Vec::new();
+        let mut uncached_inputs = Vec::new();
 
         for att in attestations {
             let Some(pk) = self.hybrid_keys.get(usize::from(att.signer)) else {
@@ -464,35 +549,44 @@ impl Scheme for HybridVoteScheme {
                 invalid.insert(att.signer);
                 continue;
             };
-            let _ = sig;
-            valid_inputs.push((att, pk, m_prime));
-        }
-
-        for (_, pk, m_prime) in &valid_inputs {
-            // Re-extract reference safely because valid_inputs is immutable now.
-            let _ = (pk, m_prime);
-        }
-        for (att, pk, m_prime) in &valid_inputs {
-            if let Some(sig) = att.signature.get() {
-                prepared_items.push((*pk, *m_prime, &sig.0));
+            let key = vote_cache_key(pk.pk_hash(), &m_prime, &sig.0);
+            let is_cached = self
+                .verified_cache
+                .lock()
+                .map(|cache| cache.contains(&key))
+                .unwrap_or(false);
+            if is_cached {
+                verified.push(att);
+            } else {
+                uncached_inputs.push((att, pk, m_prime, key));
             }
         }
 
-        let mut verified = Vec::with_capacity(valid_inputs.len());
-        match PreparedHybridPublicKey::verify_chained_batch(&prepared_items) {
-            Ok(results) => {
-                for ((att, _, _), res) in valid_inputs.into_iter().zip(results) {
-                    self.stats.record(&res);
-                    if res.is_ok() {
-                        verified.push(att);
-                    } else {
-                        invalid.insert(att.signer);
-                    }
+        if !uncached_inputs.is_empty() {
+            let mut prepared_items = Vec::with_capacity(uncached_inputs.len());
+            for (att, pk, m_prime, _) in &uncached_inputs {
+                if let Some(sig) = att.signature.get() {
+                    prepared_items.push((*pk, *m_prime, &sig.0));
                 }
             }
-            Err(_) => {
-                for (att, _, _) in valid_inputs {
-                    invalid.insert(att.signer);
+            match PreparedHybridPublicKey::verify_chained_batch(&prepared_items) {
+                Ok(results) => {
+                    for ((att, _, _, key), res) in uncached_inputs.into_iter().zip(results) {
+                        self.stats.record(&res);
+                        if res.is_ok() {
+                            if let Ok(mut cache) = self.verified_cache.lock() {
+                                cache.insert(key);
+                            }
+                            verified.push(att);
+                        } else {
+                            invalid.insert(att.signer);
+                        }
+                    }
+                }
+                Err(_) => {
+                    for (att, _, _, _) in uncached_inputs {
+                        invalid.insert(att.signer);
+                    }
                 }
             }
         }
@@ -747,7 +841,7 @@ mod tests {
         assert!(!other_chain_schemes[0].verify_certificate(&mut rng, subject, &cert, &Sequential));
 
         // Insufficient (< 2f+1) attestations must fail assembly.
-        let ne_two = NonEmpty::try_new(atts.into_iter().take(2)).expect("2 items");
+        let ne_two = NonEmpty::try_new(atts.clone().into_iter().take(2)).expect("2 items");
         assert!(matches!(
             schemes[0].assemble(ne_two, &Sequential),
             Err(AssemblyError::InsufficientAttestations(_, _))
@@ -761,6 +855,32 @@ mod tests {
             .expect("sig")
             .into();
         assert!(!schemes[0].verify_certificate(&mut rng, subject, &bad_cert, &Sequential));
+
+        // Retried Nullify votes over the same round must produce byte-identical signatures.
+        let nullify_sub = Subject::<'_, Sha256Digest>::Nullify { round };
+        let n1 = schemes[0].sign(nullify_sub).expect("nullify 1");
+        let n2 = schemes[0].sign(nullify_sub).expect("nullify 2");
+        assert_eq!(n1, n2);
+
+        // Verified-vote cache hits on exact repeat, but bit-flip and cross-subject miss and fail.
+        let before = schemes[2].stats();
+        assert!(schemes[2].verify_attestation_direct(subject, &atts[0]));
+        let after_first = schemes[2].stats();
+        assert_eq!(after_first.ed25519_checks, before.ed25519_checks + 1);
+        assert_eq!(after_first.mldsa_checks, before.mldsa_checks + 1);
+        assert!(schemes[2].verify_attestation_direct(subject, &atts[0]));
+        assert_eq!(schemes[2].stats(), after_first);
+
+        let mut flipped_bytes = atts[0].signature.get().expect("sig").to_bytes();
+        flipped_bytes[ED25519_SIG_LEN + 5] ^= 0x01;
+        let flipped_att = Attestation {
+            signer: atts[0].signer,
+            signature: HybridVoteSignature::from_bytes(&flipped_bytes)
+                .expect("bytes")
+                .into(),
+        };
+        assert!(!schemes[2].verify_attestation_direct(subject, &flipped_att));
+        assert!(!schemes[2].verify_attestation_direct(finalize_sub, &atts[0]));
     }
 
     #[test]

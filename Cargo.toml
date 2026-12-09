@@ -63,5 +63,8 @@ centrium-types = { version = "0.1.0", path = "crates/centrium-types" }
 centrium-state = { version = "0.1.0", path = "crates/centrium-state" }
 centrium-consensus = { version = "0.1.0", path = "crates/centrium-consensus" }
 
+[profile.dev]
+opt-level = 1
+
 [profile.dev.package."*"]
 opt-level = 3
