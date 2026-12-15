@@ -50,3 +50,22 @@ Verified against `crates.io` on **2026-12-08**.
 - **Resolution adopted (M5.1):** Keep `blst` strictly banned in `deny.toml` for all crates except the single unavoidable upstream wrapper `wrappers = ["commonware-cryptography"]`, and actively enforce **zero BLS12-381 / `blst` usage** inside all `centrium-*` crates via:
   1. GitHub Actions manifest check (`.github/workflows/ci.yml`), and
   2. Unit test `no_centrium_crate_uses_bls12381_or_blst` in `crates/centrium-consensus/src/lib.rs` scanning every crate manifest and non-test Rust source file.
+
+## Frontier additions
+
+| Layer | Component | Selected version | Use |
+|---|---|---|---|
+| Rust | `p256` / `ecdsa` | 0.14.0 / 0.17.1 | Low-S ECDSA row possession and BLE. Both lock files avoid yanked 0.17.0. [Upstream changelog](https://github.com/RustCrypto/signatures/blob/master/ecdsa/CHANGELOG.md) |
+| Rust | `hmac` / `sha2` | 0.13.0 / 0.11.3 | Domain-separated edge openings, commitments and plan hashes |
+| Rust | `crc32fast` | 1.5.0 | Accidental corruption detection only |
+| RPC | `der` / `rustls-webpki` / `rustls-pki-types` | 0.8.3 / 0.103.17 / 1.16.0 | KeyDescription and certificate path validation |
+| RPC | `reqwest` / `rustls` | 0.13.5 / 0.23.48 | HTTPS status list only. Uses the same ring provider as jsonrpsee. Revisit this provider at the next jsonrpsee upgrade |
+| Host Android build | JDK / Gradle / AGP | 21 / 8.11.1 / 8.9.2 | JVM 17 bytecode, Android API 31 minimum, target 35 |
+| Android | Kotlin / Compose BOM | 2.1.21 / 2025.05.01 | Native UI |
+| Android | `bcprov-jdk15to18` | 1.87 | Lightweight API for Ed25519, ML-DSA-65 and SLH-DSA-SHA2-192s |
+| Android | WorkManager | 2.10.1 | Reconciliation after network connectivity returns |
+
+The Gradle wrapper JAR has SHA-256 `2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046`.
+The wrapper configuration pins the [distribution checksum](https://gradle.org/release-checksums/).
+The Android app uses platform providers for Keystore, AES-GCM, HMAC-SHA-256 and live P-256.
+The public Android certificate corpus is described in [ATTESTATION](docs/ATTESTATION.md).
