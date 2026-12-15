@@ -1,0 +1,125 @@
+package org.centrium.frontier
+
+import org.json.JSONObject
+
+internal typealias Trace = (stage: String, detail: String) -> Unit
+
+internal inline fun <T> timed(log: Trace, stage: String, name: String, block: () -> T): T {
+    val begin = System.nanoTime()
+    try {
+        return block()
+    } finally {
+        log(stage, "$name · ${(System.nanoTime() - begin) / 1000} мкс")
+    }
+}
+
+internal fun JSONObject.snapshot(id: String, chain: Long) = Snapshot(getJSONObject("snapshot"), id, chain)
+
+/** A durable one-in, one-out slot. An outbound intent is irrevocable, even without ACK. */
+internal class Slots(
+    private val disk: Journal,
+    private val device: Device,
+    private val account: ByteArray,
+    private val chain: Long,
+    private val log: Trace
+) {
+    fun cache(snap: Snapshot) {
+        val plan = snap.plan
+        val id = plan.id.hex()
+        val i = plan.index(account)
+        require(plan.chain == chain)
+        if (snap.book.rows[i] != null) snap.book.checkDevice(i, device)
+        disk.update(id) { rec ->
+            if (rec.has("snapshot")) snap.follows(rec.snapshot(id, chain))
+            rec.put("snapshot", snap.json)
+            rec.put("observed", System.currentTimeMillis())
+        }
+        log("L1", "H=${snap.height} · ${snap.book.rows.count { it != null }}/${plan.n} строк · готов ${snap.ready}")
+    }
+
+    private fun <T> commit(id: String, event: String, work: (JSONObject, Snapshot, Int) -> T): T =
+        timed(log, "DISK", event) {
+            disk.update(id) { rec ->
+                val snap = rec.snapshot(id, chain)
+                val me = snap.plan.index(account)
+                require(snap.ready) { "Снимок неполный или план закрыт" }
+                require(snap.book.row(me).point.contentEquals(device.point)) { "Чужая привязка" }
+                work(rec, snap, me)
+            }
+        }
+
+    fun request(id: String) = commit(id, "Счёт сохранён до рекламы") { rec, snap, me ->
+        require(me > 0) { "Корень не принимает" }
+        val previous = rec.optionalBytes("invoice")
+        if (previous != null) {
+            Packets.verifyInvoice(snap.book, me, previous)
+            previous
+        } else {
+            require(!snap.occupied(me)) { "Позиция уже предъявлена" }
+            val ask = timed(log, "P256", "Подпись CFI1") { Packets.invoice(snap.book, me, device) }
+            rec.put("invoice", ask.hex())
+            ask
+        }
+    }
+
+    fun prepare(id: String, to: Int, request: ByteArray): ByteArray =
+        commit(id, "Исходящий CFM1 до первой записи ATT") { rec, snap, me ->
+            val book = snap.book
+            timed(log, "P256", "Проверка CFI1, #$to") { Packets.verifyInvoice(book, to, request) }
+            val previous = rec.optionalBytes("out")
+            if (previous != null) {
+                require(rec.getInt("to") == to && request.contentEquals(rec.bin("outInvoice"))) {
+                    "Исходящая позиция занята. Повторите исходному получателю"
+                }
+                Packets.verifyPayment(book, to, request, previous)
+                log("RETRY", "Повторяем сохранённые ${previous.size} Б")
+                previous
+            } else {
+                require(!snap.occupied(to) && snap.edges[me] == 0) { "Позиция уже использована" }
+                val prefix = if (me == 0) null else Route.decode(
+                    requireNotNull(rec.optionalBytes("path")) { "Сначала получите входящий платёж" }
+                )
+                require((prefix?.target ?: 0) == me)
+                val path = timed(log, "HMAC", "Раскрытие #$me → #$to") { Route.issue(book, prefix, to, device) }
+                val packet = timed(log, "P256", "Подпись CFM1") { Packets.payment(book, request, path, device) }
+                rec.put("out", packet.hex()).put("outInvoice", request.hex()).put("to", to)
+                packet
+            }
+        }
+
+    fun accept(id: String, packet: ByteArray): ByteArray = commit(id, "Входящий путь и ACK") { rec, snap, me ->
+        val old = rec.optionalBytes("in")
+        if (old != null) {
+            require(old.contentEquals(packet)) { "Входящая позиция занята другим платежом" }
+            log("RETRY", "Дубликат CFM1 · возвращаем прежний ACK")
+            rec.bin("ack")
+        } else {
+            require(!snap.occupied(me)) { "Позиция уже предъявлена" }
+            val route = timed(log, "VERIFY", "Путь, вызов, обязательства и P-256") {
+                Packets.verifyPayment(snap.book, me, rec.bin("invoice"), packet)
+            }
+            val ack = timed(log, "P256", "Подпись CFA1") { device.packet(Packets.ackBody(packet)) }
+            rec.put("in", packet.hex()).put("path", route.encode().hex()).put("ack", ack.hex())
+            ack
+        }
+    }
+
+    fun acknowledge(id: String, ack: ByteArray) {
+        commit(id, "ACK отправителя") { rec, snap, _ ->
+            val to = rec.getInt("to")
+            val packet = rec.bin("out")
+            timed(log, "VERIFY", "CFA1 · P-256 и SHA-256") { Packets.verifyAck(snap.book, to, packet, ack) }
+            val route = Packets.verifyPayment(snap.book, to, rec.bin("outInvoice"), packet)
+            rec.put("receipt", ack.hex()).put("relay", route.encode().hex())
+        }
+    }
+
+    /** A signed ACK authorizes relay of the longer path. Never publish an unacknowledged extension. */
+    fun due(rec: JSONObject, snap: Snapshot): Route? {
+        if (!snap.ready) return null
+        val bytes = rec.optionalBytes("relay") ?: rec.optionalBytes("path") ?: return null
+        val route = Route.decode(bytes)
+        route.verify(snap.book)
+        return route.takeUnless { it.included(snap.edges) }
+    }
+}
