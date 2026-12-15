@@ -334,3 +334,60 @@ fn missing_participant_causes_full_refund_without_a_claim() {
     let next = Plan::new(CHAIN, 1, 22, lab.plan.vertices().to_vec()).unwrap();
     lab.commit(&store, vec![lab.tx(0, 1, Operation::Open(next), 5 * FEE)]);
 }
+
+#[test]
+fn prune_rechecks_changed_plans_and_expires_unchanged_agenda() {
+    let store = StateStore::in_memory().unwrap();
+    let lab = Lab::init(&store);
+    let mut pool = Mempool::default();
+    let last_open = Plan::new(CHAIN, 0, 9, lab.plan.vertices().to_vec()).unwrap();
+    pool.insert(lab.tx(0, 0, Operation::Open(last_open), 5 * FEE), &store)
+        .unwrap();
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 0);
+    lab.commit(&store, vec![]);
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 1);
+    lab.commit(&store, vec![lab.open()]);
+    lab.commit(&store, lab.bindings());
+    let relay = lab.tx(4, 0, Operation::Present(lab.via_a.clone()), FEE);
+    pool.insert(relay, &store).unwrap();
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 0);
+    lab.commit(
+        &store,
+        vec![lab.tx(0, 2, Operation::Present(lab.direct_b.clone()), FEE)],
+    );
+    // The dependency changed, but the cached path still contributes new edges.
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 0);
+    lab.commit(
+        &store,
+        vec![lab.tx(3, 1, Operation::Present(lab.via_a.clone()), FEE)],
+    );
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 1);
+    pool.insert(
+        lab.tx(4, 0, Operation::Present(lab.via_b.clone()), FEE),
+        &store,
+    )
+    .unwrap();
+    while store.height().unwrap() < 8 {
+        lab.commit(&store, vec![]);
+    }
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 0);
+    lab.commit(&store, vec![]);
+    assert_eq!(pool.prune_committed(&store, &[]).unwrap(), 1);
+}
+
+#[test]
+fn authentication_precedes_inner_evidence_work() {
+    let store = StateStore::in_memory().unwrap();
+    let lab = Lab::init(&store);
+    let mut bad = lab.open();
+    bad.tx.kind = TxKind::Frontier {
+        payload: b"CFB1".to_vec(),
+    };
+    let mut pool = Mempool::default();
+    assert!(matches!(
+        pool.insert(bad, &store),
+        Err(centrium_node::MempoolError::InvalidSignature(_))
+    ));
+    assert_eq!(pool.stats().sig_verify_attempts, 1);
+    assert!(pool.is_empty());
+}

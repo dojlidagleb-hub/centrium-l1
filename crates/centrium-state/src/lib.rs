@@ -9,6 +9,7 @@ pub mod params;
 pub mod storage;
 pub mod verify;
 
+pub use engine::frontier::FrontierWatch;
 pub use engine::{BlockExecution, BlockOutcome, TxEffect, TxReceipt};
 pub use error::StateError;
 pub use overlay::StateBatch;

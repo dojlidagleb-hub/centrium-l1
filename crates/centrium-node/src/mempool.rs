@@ -9,7 +9,7 @@ use centrium_crypto::{
     AlgId, CryptoError, HybridPublicKey, KeyEntry, SlhPublicKey, verify_chained, verify_slh,
 };
 use centrium_state::verify::validate_policy_for_registration;
-use centrium_state::{ChainParams, StateError, StateStore};
+use centrium_state::{ChainParams, FrontierWatch, StateError, StateStore};
 use centrium_types::{
     Account, AccountId, AccountPolicy, GuardianApproval, Hash32, Lane, SignedTx, Tx, TxKind,
     TxSignature, create_account_pop_prehash,
@@ -165,6 +165,7 @@ impl From<StateError> for MempoolError {
 struct MempoolEntry {
     signed_tx: SignedTx,
     bytes: usize,
+    frontier: Option<FrontierWatch>,
 }
 
 /// Memory pool with O(1) `(sender, nonce)` and `tx_hash` deduplication before signature verification.
@@ -379,6 +380,18 @@ impl Mempool {
         self.stats.sig_verify_attempts += 1;
         verify_mempool_signatures(&signed_tx, &sender_acc, &params, store)?;
 
+        // Only authenticated submissions can trigger a full row or DAG check.
+        let frontier = if matches!(signed_tx.tx.kind, TxKind::Frontier { .. }) {
+            Some(store.preflight_frontier(
+                &signed_tx.tx,
+                &sender_acc,
+                next_height,
+                params.min_base_fee,
+            )?)
+        } else {
+            None
+        };
+
         // Stage 5: Commit into pool (atomic preemption after full verification).
         if let Some(old_hash) = preempt_hash {
             let _ = self.remove(&old_hash);
@@ -390,6 +403,7 @@ impl Mempool {
             MempoolEntry {
                 signed_tx,
                 bytes: tx_bytes,
+                frontier,
             },
         );
         self.by_sender_nonce.insert((sender, nonce), tx_hash);
@@ -437,7 +451,7 @@ impl Mempool {
         let params = store.chain_params()?;
         let next_height = store.height()?.saturating_add(1);
         let mut cached_accounts: HashMap<AccountId, Option<Account>> = HashMap::new();
-        for (hash, entry) in &self.by_hash {
+        for (hash, entry) in &mut self.by_hash {
             if to_remove.contains(hash) {
                 continue;
             }
@@ -453,12 +467,21 @@ impl Mempool {
                 Some(acc) if tx.nonce < acc.nonce => {
                     to_remove.insert(*hash);
                 }
-                Some(acc)
-                    if tx.nonce == acc.nonce
-                        && validate_state_preconditions(tx, acc, &params, next_height, store)
-                            .is_err() =>
-                {
-                    to_remove.insert(*hash);
+                Some(acc) if tx.nonce == acc.nonce => {
+                    if validate_state_preconditions(tx, acc, &params, next_height, store).is_err() {
+                        to_remove.insert(*hash);
+                        continue;
+                    }
+                    if let Some(watch) = &mut entry.frontier
+                        && !watch.unchanged(store, next_height, acc)?
+                    {
+                        match store.preflight_frontier(tx, acc, next_height, params.min_base_fee) {
+                            Ok(next) => *watch = next,
+                            Err(_) => {
+                                to_remove.insert(*hash);
+                            }
+                        }
+                    }
                 }
                 None => {
                     to_remove.insert(*hash);
@@ -561,7 +584,16 @@ fn validate_state_preconditions(
             }
         }
         TxKind::Frontier { .. } => {
-            store.preflight_frontier(tx, sender_acc, next_height, params.min_base_fee)?;
+            if tx.nonce != sender_acc.nonce {
+                return Err(MempoolError::State(StateError::InvalidNonce {
+                    expected: sender_acc.nonce,
+                    got: tx.nonce,
+                }));
+            }
+            if sender_acc.frozen {
+                return Err(MempoolError::State(StateError::AccountFrozen(tx.sender)));
+            }
+            require_balance(sender_acc, tx.fee)?;
         }
         TxKind::Transfer { to, amount } => {
             if *amount == 0 {

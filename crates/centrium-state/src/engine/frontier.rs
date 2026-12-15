@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use centrium_frontier::{Book, Change, Id, MAX_CLOSURES, MAX_HORIZON, MIN_HORIZON, Operation};
 use centrium_types::{Account, AccountId, Hash32, Tx, TxKind, TxSignature};
 use redb::{ReadTransaction, ReadableDatabase, ReadableTable};
+use sha2::{Digest, Sha256};
 
 use super::{BlockExecution, StateBatch, StateError, StateStore, TxEffect, verify_hot_signature};
 use crate::storage::META_TABLE;
@@ -124,7 +125,7 @@ impl View<'_> {
         sender: &Account,
         payload: &[u8],
         base_fee: u64,
-    ) -> Result<(StateBatch, TxEffect), StateError> {
+    ) -> Result<(StateBatch, TxEffect, u64), StateError> {
         if sender.frozen {
             return Err(StateError::AccountFrozen(tx.sender));
         }
@@ -230,6 +231,7 @@ impl View<'_> {
                 locked: book.locked(),
                 fork_mask: book.forks(),
             },
+            book.plan().deadline(),
         ))
     }
 }
@@ -252,22 +254,53 @@ impl BlockExecution {
             top: &self.batch,
             height: self.height,
         };
-        let (delta, effect) = view.prepare(tx, sender, payload, self.params.min_base_fee)?;
+        let (delta, effect, _) = view.prepare(tx, sender, payload, self.params.min_base_fee)?;
         self.batch.apply_batch(&delta);
         Ok(effect)
     }
 }
 
+/// Pruning hint for an already fully authenticated operation. A matching hint
+/// must never replace full validation at admission or during block execution.
+#[derive(Clone, Debug)]
+pub struct FrontierWatch {
+    key: Vec<u8>,
+    digest: Option<[u8; 32]>,
+    last_height: u64,
+    charge: u64,
+}
+
+impl FrontierWatch {
+    /// Caller separately checks the immutable sender/nonce, freeze and algorithm gates.
+    /// No account can disappear. Opening a competing plan would consume the sender's nonce.
+    pub fn unchanged(
+        &self,
+        store: &StateStore,
+        height: u64,
+        sender: &Account,
+    ) -> Result<bool, StateError> {
+        if height > self.last_height || sender.balance < self.charge {
+            return Ok(false);
+        }
+        let read = store.db.begin_read()?;
+        let table = read.open_table(META_TABLE)?;
+        let current = table
+            .get(self.key.as_slice())?
+            .map(|v| Sha256::digest(v.value()).into());
+        Ok(current == self.digest)
+    }
+}
+
 impl StateStore {
-    /// Non-signature admission check for the next height. A future nonce or
-    /// an operation depending on uncommitted bindings must wait for finalization.
+    /// Full operation and device-proof check after the mempool verifies the hybrid signature.
+    /// A future nonce or an operation depending on uncommitted bindings must wait for finalization.
     pub fn preflight_frontier(
         &self,
         tx: &Tx,
         sender: &Account,
         height: u64,
         base_fee: u64,
-    ) -> Result<(), StateError> {
+    ) -> Result<FrontierWatch, StateError> {
         let TxKind::Frontier { payload } = &tx.kind else {
             return Err(StateError::Frontier("not a Frontier operation"));
         };
@@ -279,7 +312,33 @@ impl StateStore {
             top: &empty,
             height,
         };
-        view.prepare(tx, sender, payload, base_fee).map(|_| ())
+        let (_, effect, deadline) = view.prepare(tx, sender, payload, base_fee)?;
+        let TxEffect::Frontier {
+            plan_id, locked, ..
+        } = effect
+        else {
+            return Err(StateError::Frontier("incorrect preview"));
+        };
+        let (key, last_height, charge) = if payload.starts_with(b"CFP1") {
+            (
+                key(DUE, &deadline.to_be_bytes()),
+                deadline.checked_sub(MIN_HORIZON),
+                tx.fee.checked_add(locked),
+            )
+        } else {
+            (
+                key(LIVE, plan_id.as_bytes()),
+                deadline.checked_sub(1),
+                Some(tx.fee),
+            )
+        };
+        let digest = view.meta(&key)?.map(|v| Sha256::digest(v).into());
+        Ok(FrontierWatch {
+            key,
+            digest,
+            last_height: last_height.ok_or(StateError::ArithmeticOverflow)?,
+            charge: charge.ok_or(StateError::ArithmeticOverflow)?,
+        })
     }
 
     /// Read either a live plan or its final receipt, never uncommitted data.
