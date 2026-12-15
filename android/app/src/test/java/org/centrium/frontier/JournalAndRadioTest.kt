@@ -78,6 +78,12 @@ class JournalAndRadioTest {
         assertNull(app(3).due(disk(3).read(id)!!, included))
         rejected { app(3).cache(state) }
         rejected { app(3).cache(Snapshot(snapshot(11), id, 17)) }
+        val closed = JSONObject(done.toString()).put("height", 100).put("closed", true)
+            .put("ready", false).put("rows", JSONArray("[null,null,null,null]"))
+            .put("locked", 0).put("refunded", 12 * UNIT)
+        app(3).cache(Snapshot(closed, id, 17))
+        rejected { app(3).cache(included) }
+        rejected { app(3).request(id) }
     }
 
     @Test fun concurrentTargetsExactlyOneIrrevocableIntent() {

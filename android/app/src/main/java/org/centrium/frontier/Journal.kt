@@ -105,6 +105,8 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         require(r.length() == plan.n && e.length() == plan.n)
         book = Book(plan, List(plan.n) { if (r.isNull(it)) null else r.getString(it).unhex() })
         require(ready == json.getBoolean("ready"))
+        // Final receipts discard commitment rows. Edges and allocations remain verifiable.
+        require(!closed || book.rows.all { it == null })
         edges = List(plan.n) { e.getInt(it) }
         var sources = 1
         var heads = 0
@@ -112,7 +114,7 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         for ((i, row) in edges.withIndex()) {
             require(row and plan.nodes[i].outgoing == row) { "Неизвестное ребро в ответе RPC" }
             if (row != 0) {
-                require(book.ready && (i == 0 || heads and bit(i) != 0)) { "Отсоединённая ветвь" }
+                require((closed || book.ready) && (i == 0 || heads and bit(i) != 0)) { "Отсоединённая ветвь" }
                 sources = sources or bit(i)
                 heads = heads or row
                 if (Integer.bitCount(row) > 1) forkMask = forkMask or bit(i)
@@ -130,6 +132,7 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         }
         for (i in edges.indices) {
             require(edges[i] and old.edges[i] == old.edges[i]) { "Откат доказательства" }
+            if (closed) continue
             val row = old.book.rows[i] ?: continue
             require(row.encode(plan, i).contentEquals(book.row(i).encode(plan, i))) { "Замена ключа" }
         }

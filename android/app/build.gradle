@@ -24,6 +24,18 @@ android {
     kotlinOptions { jvmTarget = '17' }
     sourceSets {
         test.resources.srcDirs += ["$rootDir/../test-vectors"]
+        if (project.hasProperty("centriumBin")) {
+            test.java.srcDirs += ["src/clusterTest/java"]
+        }
+    }
+    testOptions {
+        unitTests.all {
+            if (project.hasProperty("centriumBin")) {
+                systemProperty 'centrium.bin', project.file(project.property("centriumBin")).absolutePath
+                outputs.upToDateWhen { false }
+                outputs.cacheIf { false }
+            }
+        }
     }
     packaging {
         resources.excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/versions/*/OSGI-INF/MANIFEST.MF']
