@@ -13,7 +13,7 @@ pub const MAX_PAYMENT: usize = 122 + 32 * (MAX_VERTICES - 1);
 pub const MIN_PAYMENT: usize = 154;
 pub const HEADER: usize = 8;
 
-fn sign(mut body: Vec<u8>, key: &SigningKey) -> Result<Vec<u8>> {
+pub(crate) fn sign(mut body: Vec<u8>, key: &SigningKey) -> Result<Vec<u8>> {
     let sig: Signature = key.try_sign(&body).map_err(|_| Error("ECDSA signing"))?;
     body.extend_from_slice(&sig.normalize_s().to_bytes());
     Ok(body)

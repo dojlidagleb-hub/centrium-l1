@@ -1,5 +1,5 @@
 use hmac::{Hmac, KeyInit, Mac};
-use p256::ecdsa::VerifyingKey;
+use p256::ecdsa::SigningKey;
 use sha2::{Digest, Sha256};
 
 use crate::graph::{MAX_VERTICES, indices};
@@ -30,19 +30,23 @@ pub struct Binding {
     index: u8,
     device: [u8; 65],
     commitments: Vec<Id>,
+    possession: [u8; 64],
 }
 
 impl Binding {
-    pub fn new(id: Id, index: u8, device: [u8; 65], commitments: Vec<Id>) -> Result<Self> {
+    fn new(
+        id: Id,
+        index: u8,
+        device: [u8; 65],
+        commitments: Vec<Id>,
+        possession: [u8; 64],
+    ) -> Result<Self> {
         require(usize::from(index) < MAX_VERTICES, "binding index")?;
         require(
             commitments.len() < MAX_VERTICES - usize::from(index),
             "too many commitments",
         )?;
-        require(
-            device[0] == 4 && VerifyingKey::from_sec1_bytes(&device).is_ok(),
-            "device must be an uncompressed P-256 point",
-        )?;
+        require(device[0] == 4, "device must be an uncompressed P-256 point")?;
         for (i, c) in commitments.iter().enumerate() {
             require(
                 *c != [0; 32] && !commitments[..i].contains(c),
@@ -54,10 +58,11 @@ impl Binding {
             index,
             device,
             commitments,
+            possession,
         })
     }
 
-    pub fn from_key(plan: &Plan, index: u8, device: [u8; 65], key: &Id) -> Result<Self> {
+    pub fn from_key(plan: &Plan, index: u8, signer: &SigningKey, key: &Id) -> Result<Self> {
         let v = plan
             .vertices()
             .get(usize::from(index))
@@ -69,7 +74,14 @@ impl Binding {
                 Ok(commitment(&id, index, j as u8, &x))
             })
             .collect::<Result<Vec<_>>>()?;
-        Self::new(id, index, device, commitments)
+        let device = signer
+            .verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .try_into()
+            .map_err(|_| Error("device key length"))?;
+        let row = Self::new(id, index, device, commitments, [0; 64])?;
+        Self::decode(&crate::transport::sign(row.body(), signer)?)
     }
 
     pub const fn id(&self) -> Id {
@@ -95,6 +107,12 @@ impl Binding {
     }
 
     pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.body();
+        out.extend(self.possession);
+        out
+    }
+
+    fn body(&self) -> Vec<u8> {
         let mut out = b"CFB1".to_vec();
         out.extend(self.id);
         out.push(self.index);
@@ -106,7 +124,9 @@ impl Binding {
     }
 
     pub fn decode(raw: &[u8]) -> Result<Self> {
-        let mut input = Reader::new(raw, b"CFB1")?;
+        let len = raw.len().checked_sub(64).ok_or(Error("short binding"))?;
+        let (body, signature) = raw.split_at(len);
+        let mut input = Reader::new(body, b"CFB1")?;
         let (id, index, device) = (input.array()?, input.byte()?, input.array()?);
         require(
             input.0.len().is_multiple_of(32) && input.0.len() / 32 < MAX_VERTICES,
@@ -116,7 +136,15 @@ impl Binding {
         while !input.0.is_empty() {
             commitments.push(input.array()?);
         }
-        Self::new(id, index, device, commitments)
+        let row = Self::new(
+            id,
+            index,
+            device,
+            commitments,
+            signature.try_into().map_err(|_| Error("PoP length"))?,
+        )?;
+        crate::transport::verify_device(&row.device, body, signature)?;
+        Ok(row)
     }
 
     pub(crate) fn check_edge(&self, outgoing: u16, j: usize, opening: &Id) -> Result<()> {

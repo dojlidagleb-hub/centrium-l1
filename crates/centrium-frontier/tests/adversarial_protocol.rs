@@ -29,15 +29,8 @@ fn fixture(adjacency: &[u16], amounts: &[u64]) -> Fixture {
     let mut secrets = Vec::new();
     for i in 0..adjacency.len() {
         let sk = SigningKey::from_slice(&random::<32>()).unwrap();
-        let point = sk.verifying_key().to_sec1_point(false);
         let x = random::<32>();
-        let binding = Binding::from_key(
-            book.plan(),
-            i as u8,
-            point.as_bytes().try_into().unwrap(),
-            &x,
-        )
-        .unwrap();
+        let binding = Binding::from_key(book.plan(), i as u8, &sk, &x).unwrap();
         book.bind(binding.clone()).unwrap();
         assert!(book.bind(binding).is_err());
         keys.push(sk);
@@ -137,12 +130,7 @@ fn all_truncations_wrong_context_and_mutated_openings_are_rejected() {
         f.book.binding(0).unwrap().encode(),
     ] {
         for at in 0..wire.len() {
-            if let Ok(Operation::Bind(b)) = Operation::decode(&wire[..at]) {
-                // A shortened row can be valid only in a graph with smaller out-degree.
-                assert!(b.validate(f.book.plan()).is_err());
-            } else {
-                assert!(Operation::decode(&wire[..at]).is_err());
-            }
+            assert!(Operation::decode(&wire[..at]).is_err());
         }
         assert_eq!(Operation::decode(&wire).unwrap().encode(), wire);
     }
