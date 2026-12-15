@@ -1,6 +1,6 @@
 # Centrium L1 v0.1 Pinned Dependencies (`DEPS.md`)
 
-Verified against `crates.io` on **2026-12-08**.
+The v0.1 baseline was checked on **2026-12-08**. The Frontier additions below refer to the lock files tested on **2026-12-15**.
 
 ## Toolchain & Tooling
 
@@ -39,7 +39,7 @@ Verified against `crates.io` on **2026-12-08**.
 | Async runtime | `tokio` | `1.54.1` | 2026-10-21 | Async runtime |
 | Structured logging | `tracing` | `0.1.44` | 2026-08-20 | Node/consensus observability |
 | Log subscriber | `tracing-subscriber` | `0.3.23` | 2026-08-20 | CLI `RUST_LOG` formatting |
-| Serialization | `serde` | `1.0.229` | 2026-07-18 | Derive + core |
+| Serialization | `serde` | `1.0.230` | See lock | Derive + core, replacing yanked 1.0.229 |
 | JSON | `serde_json` | `1.0.157` | 2026-12-07 | KAT vectors & RPC payloads |
 | Property testing | `proptest` | `1.12.0` | 2026-10-10 | `[dev-dependencies]` |
 
