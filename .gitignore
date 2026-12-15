@@ -5,3 +5,19 @@ fuzz/artifacts/
 fuzz/corpus/
 __pycache__/
 *.pyc
+
+# Android, Gradle and local-only wallet material
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+/android/local.properties
+/android/**/build/
+/android/**/.cxx/
+*.jks
+*.keystore
+*.apk
+*.aab
+*.apks
+*.iml
+/.frontier-lab/
+/artifacts/
