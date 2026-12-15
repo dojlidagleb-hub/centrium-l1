@@ -54,6 +54,11 @@ pub enum TxKind {
         /// Amount in base units (`1 CRX = 10^9`).
         amount: u64,
     },
+    /// Frontier v1 (Lane 1). The state transition validates the entire tagged payload.
+    Frontier {
+        /// Canonical CFP1, CFB1 or CFR1 bytes, bounded before allocation.
+        payload: Vec<u8>,
+    },
     /// Cancel a `Pending` transfer prior to `release_h` (`Lane 0`, hot or guardians).
     CancelPending {
         /// Pending transfer identifier (`Pending::id`).
@@ -86,6 +91,7 @@ impl TxKind {
         match self {
             Self::CreateAccount { .. } => 0x01,
             Self::Transfer { .. } => 0x02,
+            Self::Frontier { .. } => 0x20,
             Self::CancelPending { .. } => 0x03,
             Self::Freeze { .. } => 0x04,
             Self::Unfreeze { .. } => 0x05,
@@ -102,7 +108,9 @@ impl TxKind {
             | Self::Unfreeze { .. }
             | Self::RotateKey { .. }
             | Self::MigrateToSelf { .. } => Lane::Lane0,
-            Self::CreateAccount { .. } | Self::Transfer { .. } => Lane::Lane1,
+            Self::CreateAccount { .. } | Self::Transfer { .. } | Self::Frontier { .. } => {
+                Lane::Lane1
+            }
         }
     }
 }
@@ -112,6 +120,7 @@ impl EncodeSize for TxKind {
         1 + match self {
             Self::CreateAccount { policy, .. } => policy.encode_size() + encode_size_chained_sig(),
             Self::Transfer { to, amount } => to.encode_size() + amount.encode_size(),
+            Self::Frontier { payload } => 2 + payload.len(),
             Self::CancelPending { pending_id } => pending_id.encode_size(),
             Self::Freeze { account } | Self::Unfreeze { account } => account.encode_size(),
             Self::RotateKey { new_hot } | Self::MigrateToSelf { new_hot } => {
@@ -132,6 +141,10 @@ impl Write for TxKind {
             Self::Transfer { to, amount } => {
                 to.write(buf);
                 amount.write(buf);
+            }
+            Self::Frontier { payload } => {
+                u16::try_from(payload.len()).unwrap_or(u16::MAX).write(buf);
+                buf.put_slice(payload);
             }
             Self::CancelPending { pending_id } => {
                 pending_id.write(buf);
@@ -159,6 +172,18 @@ impl Read for TxKind {
                 to: AccountId::read(buf)?,
                 amount: u64::read(buf)?,
             }),
+            0x20 => {
+                let len = usize::from(u16::read(buf)?);
+                if !(4..=centrium_frontier::MAX_PAYLOAD).contains(&len) {
+                    return Err(CodecError::InvalidLength(len));
+                }
+                if buf.remaining() < len {
+                    return Err(CodecError::EndOfBuffer);
+                }
+                let mut payload = vec![0u8; len];
+                buf.copy_to_slice(&mut payload);
+                Ok(Self::Frontier { payload })
+            }
             0x03 => Ok(Self::CancelPending {
                 pending_id: Hash32::read(buf)?,
             }),

@@ -65,7 +65,7 @@ pub struct AccountView {
     pub account_id: String,
     /// Spendable `$CRX` balance in base units (`1 CRX = 10^9`).
     pub balance: u64,
-    /// Locked balance in unmatured `Pending` transfers.
+    /// Locked balance in unmatured `Pending` transfers and Frontier escrows.
     pub locked: u64,
     /// Refundable anti-spam registration deposit.
     pub deposit: u64,
@@ -269,4 +269,44 @@ pub struct FinalityView {
 /// Converts a raw [`Hash32`] to lowercase hex.
 pub fn hash32_hex(h: &Hash32) -> String {
     encode_hex(h.as_bytes())
+}
+
+/// Public, confirmed Frontier state. Openings are never part of this response.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontierView {
+    pub id: String,
+    pub height: u64,
+    pub plan_hex: String,
+    pub rows: Vec<Option<String>>,
+    pub edges: Vec<u16>,
+    pub ready: bool,
+    pub closed: bool,
+    pub locked: u64,
+    pub refunded: u64,
+    pub paid_mask: u16,
+    pub terminal_mask: u16,
+    pub fork_mask: u16,
+}
+
+impl FrontierView {
+    pub fn from_book(book: &centrium_frontier::Book, height: u64) -> Self {
+        Self {
+            id: encode_hex(&book.plan().id()),
+            height,
+            plan_hex: encode_hex(&book.plan().encode()),
+            rows: book
+                .rows()
+                .iter()
+                .map(|r| r.as_ref().map(|b| encode_hex(&b.encode())))
+                .collect(),
+            edges: book.edges().to_vec(),
+            ready: book.ready(),
+            closed: book.closed(),
+            locked: book.locked(),
+            refunded: book.refunded(),
+            paid_mask: book.paid(),
+            terminal_mask: book.terminals(),
+            fork_mask: book.forks(),
+        }
+    }
 }

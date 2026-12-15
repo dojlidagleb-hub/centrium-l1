@@ -33,6 +33,21 @@ impl CrxRpcClient {
             .map_err(|e| format!("crx_sendTx failed: {e}"))
     }
 
+    /// Returns only finalized data, or None for an unknown plan.
+    pub async fn get_frontier(
+        &self,
+        id: &Hash32,
+    ) -> Result<Option<crate::types::FrontierView>, String> {
+        let mut params = ArrayParams::new();
+        params
+            .insert(encode_hex(id.as_bytes()))
+            .map_err(|e| e.to_string())?;
+        self.inner
+            .request("crx_getFrontier", params)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// Calls `crx_getAccount` for `id`.
     pub async fn get_account(&self, id: &AccountId) -> Result<Option<AccountView>, String> {
         let mut params = ArrayParams::new();

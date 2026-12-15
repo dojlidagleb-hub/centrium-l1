@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use centrium_rpc::{
     AccountView, CrxRpcClient, FinalityView, WalletFile, build_cancel_pending_tx,
-    build_create_account_tx, build_freeze_tx, build_rotate_key_tx, build_transfer_tx,
-    build_unfreeze_tx, decode_hex_32, generate_hot_seeds,
+    build_create_account_tx, build_freeze_tx, build_mobile_registration, build_rotate_key_tx,
+    build_transfer_tx, build_unfreeze_tx, decode_hex_32, generate_hot_seeds,
 };
 use centrium_types::{AccountId, Hash32, SignedTx};
 use serde::Serialize;
@@ -19,7 +19,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n  \
         crx-wallet keygen --out <wallet.json> [--seed <u8>]\n  \
-        crx-wallet create-account --rpc <url> --wallet <funder.json> --target-wallet <new.json> [--fee <u64>] [--nonce <u64>] [--wait]\n  \
+        crx-wallet create-account --rpc <url> --wallet <funder.json> (--target-wallet <new.json> | --mobile-public <registration.hex>) [--fee <u64>] [--nonce <u64>] [--wait]\n  \
         crx-wallet send --rpc <url> --wallet <sender.json> --to <account_id_hex> --amount <u64> [--fee <u64>] [--nonce <u64>] [--wait]\n  \
         crx-wallet cancel --rpc <url> --wallet <sender.json> --pending-id <hash_hex> [--fee <u64>] [--nonce <u64>] [--wait]\n  \
         crx-wallet freeze --rpc <url> --wallet <sender.json> [--account <hex>] [--fee <u64>] [--nonce <u64>] [--wait]\n  \
@@ -164,6 +164,7 @@ async fn run_cli() -> Result<(), String> {
             let mut rpc: Option<String> = None;
             let mut wallet_path: Option<String> = None;
             let mut target_path: Option<String> = None;
+            let mut mobile_path: Option<String> = None;
             let mut fee: Option<u64> = None;
             let mut nonce: Option<u64> = None;
             let mut wait = false;
@@ -177,6 +178,10 @@ async fn run_cli() -> Result<(), String> {
                     }
                     "--wallet" => {
                         wallet_path = Some(next_arg(&args, i, "--wallet")?);
+                        i += 2;
+                    }
+                    "--mobile-public" => {
+                        mobile_path = Some(next_arg(&args, i, "--mobile-public")?);
                         i += 2;
                     }
                     "--target-wallet" => {
@@ -203,17 +208,39 @@ async fn run_cli() -> Result<(), String> {
             let funder = WalletFile::load(
                 wallet_path.ok_or_else(|| "--wallet <funder.json> is required".to_owned())?,
             )?;
-            let target = WalletFile::load(
-                target_path.ok_or_else(|| "--target-wallet <new.json> is required".to_owned())?,
-            )?;
-
             let client = CrxRpcClient::connect(&rpc_url)?;
             let funder_id = funder.account_id()?;
-            let target_id = target.account_id()?;
             let (chain_id, resolved_nonce, resolved_fee) =
                 resolve_tx_context(&client, &funder_id, fee, nonce).await?;
-            let stx =
-                build_create_account_tx(&funder, &target, chain_id, resolved_nonce, resolved_fee)?;
+            let (stx, target_id) = match (target_path, mobile_path) {
+                (Some(path), None) => {
+                    let target = WalletFile::load(path)?;
+                    (
+                        build_create_account_tx(
+                            &funder,
+                            &target,
+                            chain_id,
+                            resolved_nonce,
+                            resolved_fee,
+                        )?,
+                        target.account_id()?,
+                    )
+                }
+                (None, Some(path)) => {
+                    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 12_000 {
+                        return Err("oversized registration".into());
+                    }
+                    let public = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    build_mobile_registration(
+                        &funder,
+                        public.trim(),
+                        chain_id,
+                        resolved_nonce,
+                        resolved_fee,
+                    )?
+                }
+                _ => return Err("pass exactly one of --mobile-public or --target-wallet".into()),
+            };
             let (tx_resp, sender_account) =
                 submit_and_maybe_wait(&client, &funder_id, &stx, wait).await?;
             let target_account = if wait {

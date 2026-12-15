@@ -160,6 +160,8 @@ pub enum StateError {
         /// Header `state_root`.
         got: Hash32,
     },
+    /// Invalid Frontier plan, device binding, proof or schedule.
+    Frontier(&'static str),
     /// Checked integer arithmetic overflowed or underflowed.
     ArithmeticOverflow,
     /// Supply invariant `sum(balance) + sum(locked) + burned + sum(deposits) == TOTAL_SUPPLY` failed.
@@ -169,12 +171,13 @@ pub enum StateError {
         /// Observed total sum across state.
         actual: u128,
     },
-    /// Sum of `account.locked` differed from sum of active `Pending::amount`.
+    /// Active escrows and pending amounts must reconcile with the locked balance.
     LockedPendingMismatch {
         /// Sum of `account.locked` across all accounts.
         sum_locked: u128,
         /// Sum of `amount` across all pending entries.
         sum_pending: u128,
+        sum_frontier: u128,
     },
 }
 
@@ -187,6 +190,7 @@ impl StateError {
 impl fmt::Display for StateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Frontier(msg) => write!(f, "frontier: {msg}"),
             Self::Storage(msg) => write!(f, "storage error: {msg}"),
             Self::Codec(msg) => write!(f, "codec error: {msg}"),
             Self::Crypto(err) => write!(f, "crypto error: {err}"),
@@ -302,9 +306,10 @@ impl fmt::Display for StateError {
             Self::LockedPendingMismatch {
                 sum_locked,
                 sum_pending,
+                sum_frontier,
             } => write!(
                 f,
-                "locked balance mismatch: sum(account.locked)={sum_locked}, sum(pending.amount)={sum_pending}"
+                "locked balance mismatch: sum(account.locked)={sum_locked}, sum(pending.amount)={sum_pending}, sum(frontier)={sum_frontier}"
             ),
         }
     }

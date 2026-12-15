@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use centrium_crypto::AlgId;
-use centrium_types::{Account, AccountId, Hash32, Pending, TOTAL_SUPPLY, merkle_root};
+use centrium_types::{Account, AccountId, Hash32, Pending, merkle_root};
 use commonware_codec::{Copying, DecodeExt, Encode};
 use redb::backends::InMemoryBackend;
 use redb::{Database, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
@@ -120,6 +120,8 @@ pub struct SupplyAudit {
     pub burned: u128,
     /// Sum of active `pending.amount` across all `pending` rows.
     pub sum_pending: u128,
+    /// Sum of remaining live Frontier liabilities, already included in sum_locked.
+    pub sum_frontier: u128,
 }
 
 impl SupplyAudit {
@@ -317,61 +319,9 @@ impl StateStore {
         Ok(merkle_root(&leaves))
     }
 
-    /// Verifies `sum(balance) + sum(locked) + burned + sum(deposits) == TOTAL_SUPPLY` and `sum(locked) == sum(pending)`.
+    /// Audit both total supply and per-owner backing using the same rules as block execution.
     pub fn verify_supply_invariant(&self) -> Result<SupplyAudit, StateError> {
-        let read_txn = self.db.begin_read()?;
-        let meta = read_txn.open_table(META_TABLE)?;
-        let burned = u128::from(read_meta_u64(&meta, META_BURNED)?);
-
-        let accounts_tbl = read_txn.open_table(ACCOUNTS_TABLE)?;
-        let mut sum_balance: u128 = 0;
-        let mut sum_locked: u128 = 0;
-        let mut sum_deposits: u128 = 0;
-        for entry in accounts_tbl.iter()? {
-            let (_, val) = entry?;
-            let acc = Account::decode(Copying(val.value()))?;
-            sum_balance = sum_balance
-                .checked_add(u128::from(acc.balance))
-                .ok_or(StateError::ArithmeticOverflow)?;
-            sum_locked = sum_locked
-                .checked_add(u128::from(acc.locked))
-                .ok_or(StateError::ArithmeticOverflow)?;
-            sum_deposits = sum_deposits
-                .checked_add(u128::from(acc.deposit))
-                .ok_or(StateError::ArithmeticOverflow)?;
-        }
-
-        let pending_tbl = read_txn.open_table(PENDING_TABLE)?;
-        let mut sum_pending: u128 = 0;
-        for entry in pending_tbl.iter()? {
-            let (_, val) = entry?;
-            let pending = Pending::decode(Copying(val.value()))?;
-            sum_pending = sum_pending
-                .checked_add(u128::from(pending.amount))
-                .ok_or(StateError::ArithmeticOverflow)?;
-        }
-
-        if sum_locked != sum_pending {
-            return Err(StateError::LockedPendingMismatch {
-                sum_locked,
-                sum_pending,
-            });
-        }
-
-        let audit = SupplyAudit {
-            sum_balance,
-            sum_locked,
-            sum_deposits,
-            burned,
-            sum_pending,
-        };
-        let expected = u128::from(TOTAL_SUPPLY);
-        let actual = audit.total();
-        if actual != expected {
-            return Err(StateError::SupplyInvariantViolated { expected, actual });
-        }
-
-        Ok(audit)
+        crate::StateBatch::default().verify_supply_invariant(&self.db.begin_read()?)
     }
 }
 
@@ -379,6 +329,7 @@ impl StateStore {
 mod tests {
     use super::*;
     use crate::params::tests::test_policy;
+    use centrium_types::TOTAL_SUPPLY;
 
     fn sample_genesis() -> GenesisConfig {
         let policies = [

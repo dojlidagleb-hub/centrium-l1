@@ -231,11 +231,21 @@ impl StateBatch {
         let burned = u128::from(read_overlay_meta_u64(read_txn, &self.meta, META_BURNED)?);
 
         let merged_accounts = merge_table(read_txn, ACCOUNTS_TABLE, &self.accounts)?;
+        let mut locked_by_owner = BTreeMap::<AccountId, u128>::new();
         let mut sum_balance: u128 = 0;
         let mut sum_locked: u128 = 0;
         let mut sum_deposits: u128 = 0;
-        for val in merged_accounts.values() {
+        for (address, val) in &merged_accounts {
             let acc = Account::decode(Copying(val.as_slice()))?;
+            if acc.locked != 0 {
+                let owner = AccountId(
+                    address
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| StateError::Codec("account id length".into()))?,
+                );
+                locked_by_owner.insert(owner, u128::from(acc.locked));
+            }
             sum_balance = sum_balance
                 .checked_add(u128::from(acc.balance))
                 .ok_or(StateError::ArithmeticOverflow)?;
@@ -248,18 +258,31 @@ impl StateBatch {
         }
 
         let merged_pending = merge_table(read_txn, PENDING_TABLE, &self.pending)?;
+        let mut obligations = BTreeMap::<AccountId, u128>::new();
         let mut sum_pending: u128 = 0;
         for val in merged_pending.values() {
             let pending = Pending::decode(Copying(val.as_slice()))?;
+            *obligations.entry(pending.from).or_default() += u128::from(pending.amount);
             sum_pending = sum_pending
                 .checked_add(u128::from(pending.amount))
                 .ok_or(StateError::ArithmeticOverflow)?;
         }
 
-        if sum_locked != sum_pending {
+        let mut sum_frontier = 0u128;
+        for (key, value) in merge_table(read_txn, META_TABLE, &self.meta)? {
+            if key.starts_with(crate::engine::frontier::LIVE) {
+                let (owner, amount) = centrium_frontier::Book::stored_liability(&value)?;
+                if amount != 0 {
+                    sum_frontier += u128::from(amount);
+                    *obligations.entry(AccountId(owner)).or_default() += u128::from(amount);
+                }
+            }
+        }
+        if sum_locked != sum_pending + sum_frontier || locked_by_owner != obligations {
             return Err(StateError::LockedPendingMismatch {
                 sum_locked,
                 sum_pending,
+                sum_frontier,
             });
         }
 
@@ -269,6 +292,7 @@ impl StateBatch {
             sum_deposits,
             burned,
             sum_pending,
+            sum_frontier,
         };
         let expected = u128::from(TOTAL_SUPPLY);
         let actual = audit.total();

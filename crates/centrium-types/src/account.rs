@@ -121,7 +121,7 @@ pub struct Account {
     pub policy: AccountPolicy,
     /// Spendable balance in base units (`1 CRX = 10^9`).
     pub balance: u64,
-    /// Balance locked in unmatured `Pending` transfers.
+    /// Balance locked by unmatured `Pending` transfers and Frontier escrows.
     pub locked: u64,
     /// Refundable anti-spam deposit held for account creation (`0.5 CRX` or `0` for genesis).
     pub deposit: u64,

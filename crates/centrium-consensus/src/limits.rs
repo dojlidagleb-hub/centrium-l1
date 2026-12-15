@@ -121,6 +121,8 @@ impl BlockLimits {
 pub fn tx_gas(signed_tx: &SignedTx) -> u64 {
     let kind_cost = match &signed_tx.tx.kind {
         TxKind::Transfer { .. } => 21_000,
+        // Bounded 12-vertex envelope search, device keys, indexed settlement writes.
+        TxKind::Frontier { payload } => 100_000 + 20 * payload.len() as u64,
         TxKind::CreateAccount { .. } => 50_000,
         TxKind::CancelPending { .. } => 30_000,
         TxKind::Freeze { .. } => 25_000,

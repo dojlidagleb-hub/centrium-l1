@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+centrium-frontier.workspace = true
 centrium-crypto.workspace = true
 centrium-types.workspace = true
 commonware-codec.workspace = true

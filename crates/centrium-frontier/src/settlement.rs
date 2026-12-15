@@ -172,6 +172,20 @@ impl Book {
         out
     }
 
+    /// Read only the fixed fields needed by the block supply audit. The complete
+    /// book is validated on each mutation. Never use this as a proof verifier.
+    pub fn stored_liability(raw: &[u8]) -> Result<([u8; 32], u64)> {
+        let mut input = Reader::new(raw, b"CFS1")?;
+        let amount = input.long()?;
+        require(input.byte()? == 0, "inactive live escrow")?;
+        let len = input.short()? as usize;
+        let mut plan = Reader::new(input.take(len)?, b"CFP1")?;
+        plan.take(24)?;
+        require(plan.long()? >= amount, "stored lock exceeds reserve")?;
+        plan.byte()?;
+        Ok((plan.array()?, amount))
+    }
+
     pub fn decode(raw: &[u8]) -> Result<Self> {
         let mut input = Reader::new(raw, b"CFS1")?;
         let stored_lock = input.long()?;

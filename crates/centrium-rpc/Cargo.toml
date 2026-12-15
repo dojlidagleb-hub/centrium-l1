@@ -11,6 +11,7 @@ name = "crx-wallet"
 path = "src/bin/crx-wallet.rs"
 
 [dependencies]
+centrium-frontier.workspace = true
 centrium-consensus = { workspace = true }
 centrium-crypto = { workspace = true }
 centrium-state = { workspace = true }

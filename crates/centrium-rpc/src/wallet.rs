@@ -264,6 +264,61 @@ pub fn build_create_account_tx(
     )
 }
 
+/// Sponsor account creation without transferring any of the mobile account's secrets.
+pub fn build_mobile_registration(
+    funder: &WalletFile,
+    public_hex: &str,
+    chain_id: u64,
+    nonce: u64,
+    fee: u64,
+) -> Result<(SignedTx, AccountId), String> {
+    use commonware_codec::{Copying, DecodeExt};
+    if public_hex.len() > 12_000 {
+        return Err("oversized registration".into());
+    }
+    let raw = decode_hex(public_hex)?;
+    let kind = TxKind::decode(Copying(raw.as_slice())).map_err(|e| e.to_string())?;
+    let TxKind::CreateAccount { policy, pop } = &kind else {
+        return Err("only CreateAccount can be sponsored".into());
+    };
+    centrium_state::verify::verify_create_account_pop(chain_id, policy, pop)
+        .map_err(|e| e.to_string())?;
+    let target = policy.account_id();
+    let tx = sign_with_hot(
+        funder,
+        Tx {
+            chain_id,
+            sender: funder.account_id()?,
+            nonce,
+            fee,
+            kind,
+        },
+    )?;
+    Ok((tx, target))
+}
+
+/// Sign a native Lane 1 Frontier operation, without granting a relay spending authority.
+pub fn build_frontier_tx(
+    wallet: &WalletFile,
+    op: &centrium_frontier::Operation,
+    chain_id: u64,
+    nonce: u64,
+    fee: u64,
+) -> Result<SignedTx, String> {
+    sign_with_hot(
+        wallet,
+        Tx {
+            chain_id,
+            sender: wallet.account_id()?,
+            nonce,
+            fee,
+            kind: TxKind::Frontier {
+                payload: op.encode(),
+            },
+        },
+    )
+}
+
 /// Builds and signs a hot-key `Transfer` transaction.
 pub fn build_transfer_tx(
     sender_wallet: &WalletFile,

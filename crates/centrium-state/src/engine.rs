@@ -1,3 +1,5 @@
+pub(crate) mod frontier;
+
 use centrium_crypto::AlgId;
 use centrium_types::{
     Account, AccountId, Block, Hash32, Lane, MAX_TXS_PER_BLOCK, Pending, SignedTx, Tx, TxKind,
@@ -39,6 +41,14 @@ pub enum TxEffect {
     TransferPending {
         /// Newly created pending entry.
         pending: Pending,
+    },
+    /// Accepted Frontier operation. Masks refer to the immutable plan vertex order.
+    Frontier {
+        plan_id: Hash32,
+        paid_mask: u16,
+        refund: u64,
+        locked: u64,
+        fork_mask: u16,
     },
     /// Active pending transfer cancelled prior to `release_h`.
     PendingCancelled {
@@ -199,6 +209,9 @@ impl BlockExecution {
             }
             TxKind::Transfer { to, amount } => {
                 self.apply_transfer(&mut sender, tx, &signed_tx.signature, tx_hash, *to, *amount)?
+            }
+            TxKind::Frontier { payload } => {
+                self.apply_frontier(&sender, tx, &signed_tx.signature, payload)?
             }
             TxKind::CancelPending { pending_id } => {
                 self.apply_cancel_pending(&mut sender, tx, &signed_tx.signature, *pending_id)?
@@ -761,6 +774,8 @@ impl StateStore {
             batch.remove_pending(&pending.id);
             matured_pending.push(pending.id);
         }
+
+        frontier::close_due(&read_txn, base, &mut batch, height)?;
 
         Ok(BlockExecution {
             read_txn,

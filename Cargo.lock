@@ -719,6 +719,7 @@ version = "0.1.0"
 dependencies = [
  "centrium-consensus",
  "centrium-crypto",
+ "centrium-frontier",
  "centrium-rpc",
  "centrium-state",
  "centrium-types",
@@ -729,8 +730,11 @@ dependencies = [
  "commonware-runtime",
  "commonware-stream",
  "commonware-utils",
+ "getrandom 0.4.4",
+ "p256",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -742,6 +746,7 @@ version = "0.1.0"
 dependencies = [
  "centrium-consensus",
  "centrium-crypto",
+ "centrium-frontier",
  "centrium-state",
  "centrium-types",
  "commonware-codec",
@@ -758,6 +763,7 @@ name = "centrium-state"
 version = "0.1.0"
 dependencies = [
  "centrium-crypto",
+ "centrium-frontier",
  "centrium-types",
  "commonware-codec",
  "proptest",

@@ -560,6 +560,9 @@ fn validate_state_preconditions(
                 }
             }
         }
+        TxKind::Frontier { .. } => {
+            store.preflight_frontier(tx, sender_acc, next_height, params.min_base_fee)?;
+        }
         TxKind::Transfer { to, amount } => {
             if *amount == 0 {
                 return Err(MempoolError::State(StateError::InvalidAmount));
@@ -696,6 +699,12 @@ fn verify_mempool_signatures(
             let pop_prehash = create_account_pop_prehash(params.chain_id, policy)
                 .map_err(|e| MempoolError::State(StateError::Crypto(e)))?;
             verify_chained(&pop_pk, &pop_prehash, pop).map_err(MempoolError::InvalidSignature)
+        }
+        TxKind::Frontier { .. } => {
+            if !matches!(signed_tx.signature, TxSignature::Hot(_)) {
+                return Err(MempoolError::State(StateError::UnauthorizedSignature));
+            }
+            verify_hot_sig(&sender_acc.policy.hot, tx, &signed_tx.signature)
         }
         TxKind::Transfer { .. } => verify_hot_sig(&sender_acc.policy.hot, tx, &signed_tx.signature),
         TxKind::CancelPending { .. } | TxKind::Freeze { .. } => {

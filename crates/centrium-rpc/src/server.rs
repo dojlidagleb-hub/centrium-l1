@@ -11,8 +11,8 @@ use jsonrpsee::types::ErrorObjectOwned;
 use serde_json::Value;
 
 use crate::types::{
-    AccountView, BlockView, FinalityView, PendingView, SendTxResponse, SlhCheckpointView,
-    decode_hex, decode_hex_32, encode_hex,
+    AccountView, BlockView, FinalityView, FrontierView, PendingView, SendTxResponse,
+    SlhCheckpointView, decode_hex, decode_hex_32, encode_hex,
 };
 
 const MAX_RPC_TX_BYTES: usize = 64 * 1024;
@@ -54,6 +54,9 @@ pub fn build_rpc_module(ctx: RpcContext) -> Result<RpcModule<RpcContext>, String
             let tx_hex: String = params
                 .one()
                 .map_err(|e| rpc_err(ERR_INVALID_PARAMS, format!("invalid params: {e}")))?;
+            if tx_hex.len() > MAX_RPC_TX_BYTES * 2 + 2 {
+                return Err(rpc_err(ERR_INVALID_PARAMS, "encoded transaction too long"));
+            }
             let raw = decode_hex(&tx_hex)
                 .map_err(|e| rpc_err(ERR_INVALID_PARAMS, format!("invalid tx hex: {e}")))?;
             if raw.len() > MAX_RPC_TX_BYTES {
@@ -86,6 +89,26 @@ pub fn build_rpc_module(ctx: RpcContext) -> Result<RpcModule<RpcContext>, String
             })
         })
         .map_err(|e| format!("failed registering crx_sendTx: {e}"))?;
+
+    module
+        .register_method("crx_getFrontier", |params, ctx, _| {
+            let input: String = params
+                .one()
+                .map_err(|e| rpc_err(ERR_INVALID_PARAMS, format!("plan id: {e}")))?;
+            let id = Hash32(decode_hex_32(&input).map_err(|e| rpc_err(ERR_INVALID_PARAMS, e))?);
+            let st = ctx
+                .store
+                .lock()
+                .map_err(|_| rpc_err(ERR_INTERNAL, "state lock"))?;
+            let height = st
+                .height()
+                .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?;
+            let book = st
+                .frontier_book(&id)
+                .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?;
+            Ok::<_, ErrorObjectOwned>(book.map(|b| FrontierView::from_book(&b, height)))
+        })
+        .map_err(|e| format!("register crx_getFrontier: {e}"))?;
 
     module
         .register_method("crx_getAccount", |params, ctx, _| {
