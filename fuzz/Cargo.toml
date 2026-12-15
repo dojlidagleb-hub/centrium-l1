@@ -9,6 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1.0"
+centrium-frontier = { path = "../crates/centrium-frontier" }
 commonware-codec = "2026.11.0"
 
 [dependencies.centrium-crypto]
@@ -40,6 +42,13 @@ bench = false
 [[bin]]
 name = "apply_tx"
 path = "fuzz_targets/apply_tx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frontier_wire"
+path = "fuzz_targets/frontier_wire.rs"
 test = false
 doc = false
 bench = false
