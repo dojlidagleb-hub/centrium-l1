@@ -130,6 +130,11 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         require(plan.id.contentEquals(old.plan.id) && height >= old.height && (!old.closed || closed)) {
             "RPC вернул более ранний снимок"
         }
+        if (height == old.height || old.closed) {
+            require(edges == old.edges && book.rows.map { it != null } == old.book.rows.map { it != null }) {
+                "Изменён финализированный снимок"
+            }
+        }
         for (i in edges.indices) {
             require(edges[i] and old.edges[i] == old.edges[i]) { "Откат доказательства" }
             if (closed) continue

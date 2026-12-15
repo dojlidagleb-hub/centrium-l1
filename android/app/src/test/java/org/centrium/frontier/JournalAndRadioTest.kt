@@ -53,8 +53,10 @@ class JournalAndRadioTest {
         val pay = app(0).prepare(id, 1, ask)
         assertArrayEquals(pay, app(0).prepare(id, 1, ask))
         rejected { app(1) { throw IOException("lost ACK") }.accept(id, pay) }
-        val ack = app(1).accept(id, pay)
-        assertArrayEquals(ack, app(1).accept(id, pay))
+        val recovered = app(1).accept(id, pay)
+        assertTrue(recovered.duplicate)
+        val ack = recovered.ack
+        assertArrayEquals(ack, app(1).accept(id, pay).ack)
         val double = Packets.payment(book, ask, Route.issue(book, null, 1, devices[0]), devices[0])
         if (!double.contentEquals(pay)) rejected { app(1).accept(id, double) }
         val state = Snapshot(snapshot(), id, 17)
@@ -63,17 +65,20 @@ class JournalAndRadioTest {
         app(0).acknowledge(id, ack)
         assertEquals(1, app(0).due(disk(0).read(id)!!, state)!!.hops)
         val forward = app(1).prepare(id, 3, app(3).request(id))
-        val last = app(3).accept(id, forward)
+        val accepted = app(3).accept(id, forward)
+        assertFalse(accepted.duplicate)
+        val last = accepted.ack
         app(1).acknowledge(id, last)
         assertEquals(2, app(1).due(disk(1).read(id)!!, state)!!.hops)
         assertEquals(2, app(3).due(disk(3).read(id)!!, state)!!.hops)
         val alternate = Route.issue(book, Route.issue(book, null, 2, devices[0]), 3, devices[2])
         val clone = Packets.payment(book, app(3).request(id), alternate, devices[2])
         rejected { app(3).accept(id, clone) }
-        assertArrayEquals(last, app(3).accept(id, forward))
+        assertArrayEquals(last, app(3).accept(id, forward).ack)
         val done = snapshot(10).put("edges", JSONArray(listOf(2, 8, 0, 0)))
             .put("terminal_mask", 8).put("paid_mask", 8).put("locked", 7 * UNIT).put("refunded", 5 * UNIT)
         val included = Snapshot(done, id, 17)
+        rejected { app(3).cache(Snapshot(JSONObject(done.toString()).put("height", 9), id, 17)) }
         app(3).cache(included)
         assertNull(app(3).due(disk(3).read(id)!!, included))
         rejected { app(3).cache(state) }
@@ -83,7 +88,21 @@ class JournalAndRadioTest {
             .put("locked", 0).put("refunded", 12 * UNIT)
         app(3).cache(Snapshot(closed, id, 17))
         rejected { app(3).cache(included) }
+        val mutated = JSONObject(closed.toString()).put("height", 101)
+            .put("edges", JSONArray(listOf(6, 8, 8, 0))).put("fork_mask", 1)
+        val later = Snapshot(mutated, id, 17)
+        rejected { app(3).cache(later) }
         rejected { app(3).request(id) }
+    }
+
+    @Test fun unsuccessfulWritesAreNeverReportedAsSuccessful() {
+        setup()
+        val stages = mutableListOf<String>()
+        val broken = Slots(disk(1) { throw IOException("fsync") }, devices[1], plan.nodes[1].account, 17) {
+            stage, msg -> if (stage == "DISK") stages.add(msg)
+        }
+        rejected { broken.request(id) }
+        assertTrue(stages.single().startsWith("ОШИБКА"))
     }
 
     @Test fun concurrentTargetsExactlyOneIrrevocableIntent() {

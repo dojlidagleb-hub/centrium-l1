@@ -32,6 +32,7 @@ internal class Receiver(
     private val reader = Reassembler()
     private var lastActivity = 0L
     private var accepted = false
+    private var repeated = false
 
     override fun begin() {
         request = wallet.slots.request(id)
@@ -47,7 +48,13 @@ internal class Receiver(
         check(gatt.addService(api)) { "Не удалось создать сервис GATT" }
         radio.show("Создаём сервис GATT")
         post(12_000) { if (advertiser == null) radio.finish("Тайм-аут запуска GATT") }
-        post(120_000) { radio.finish(if (accepted) "Приём завершён · путь сохранён" else "Время приёма истекло") }
+        post(120_000) { radio.finish(result("Время приёма истекло")) }
+    }
+
+    private fun result(otherwise: String) = when {
+        repeated -> "Повтор квитанции · товар повторно не выдавайте"
+        accepted -> "Путь записан · можно повторить ACK"
+        else -> otherwise
     }
 
     private fun advertise() {
@@ -120,7 +127,7 @@ internal class Receiver(
             } else if (peer == device) {
                 resetPeer()
                 Inspector.log("BLE", "Разрыв · статус $status · частичный буфер очищен")
-                radio.show(if (accepted) "Путь записан · можно повторить ACK" else "Ожидаем переподключение")
+                radio.show(result("Ожидаем переподключение"))
             }
         }
 
@@ -166,8 +173,11 @@ internal class Receiver(
                     if (packet != null) {
                         Inspector.log("CRC", "CFM1 · ${packet.size} Б · CRC32 совпадает")
                         // Never expose ACK or report the last write as successful before disk commit.
-                        ack = wallet.slots.accept(id, packet)
-                        radio.show("Путь сохранён · квитанция доступна · +${elapsed()} мс")
+                        val receipt = wallet.slots.accept(id, packet)
+                        ack = receipt.ack
+                        repeated = receipt.duplicate
+                        if (repeated) radio.show(result(""))
+                        else radio.show("Путь сохранён · квитанция доступна · +${elapsed()} мс")
                         if (!accepted) changed(sync = true)
                         accepted = true
                     }

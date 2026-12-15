@@ -6,14 +6,20 @@ internal typealias Trace = (stage: String, detail: String) -> Unit
 
 internal inline fun <T> timed(log: Trace, stage: String, name: String, block: () -> T): T {
     val begin = System.nanoTime()
+    var ok = false
     try {
-        return block()
+        val result = block()
+        ok = true
+        return result
     } finally {
-        log(stage, "$name · ${(System.nanoTime() - begin) / 1000} мкс")
+        val outcome = if (ok) "OK" else "ОШИБКА"
+        log(stage, "$outcome · $name · ${(System.nanoTime() - begin) / 1000} мкс")
     }
 }
 
 internal fun JSONObject.snapshot(id: String, chain: Long) = Snapshot(getJSONObject("snapshot"), id, chain)
+
+internal class Accepted(val ack: ByteArray, val duplicate: Boolean)
 
 /** A durable one-in, one-out slot. An outbound intent is irrevocable, even without ACK. */
 internal class Slots(
@@ -87,12 +93,12 @@ internal class Slots(
             }
         }
 
-    fun accept(id: String, packet: ByteArray): ByteArray = commit(id, "Входящий путь и ACK") { rec, snap, me ->
+    fun accept(id: String, packet: ByteArray): Accepted = commit(id, "Входящий путь и ACK") { rec, snap, me ->
         val old = rec.optionalBytes("in")
         if (old != null) {
             require(old.contentEquals(packet)) { "Входящая позиция занята другим платежом" }
             log("RETRY", "Дубликат CFM1 · возвращаем прежний ACK")
-            rec.bin("ack")
+            Accepted(rec.bin("ack"), duplicate = true)
         } else {
             require(!snap.occupied(me)) { "Позиция уже предъявлена" }
             val route = timed(log, "VERIFY", "Путь, вызов, обязательства и P-256") {
@@ -100,7 +106,7 @@ internal class Slots(
             }
             val ack = timed(log, "P256", "Подпись CFA1") { device.packet(Packets.ackBody(packet)) }
             rec.put("in", packet.hex()).put("path", route.encode().hex()).put("ack", ack.hex())
-            ack
+            Accepted(ack, duplicate = false)
         }
     }
 

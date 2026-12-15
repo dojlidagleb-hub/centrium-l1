@@ -87,9 +87,11 @@ internal class Wallet(
             Funds(it.getLong("available"), it.getLong("locked"), it.getLong("nonce"),
                 it.getBoolean("frozen"), it.getLong("height"))
         }
+        val snapshot = rec?.snapshot(id, chain)
+        val height = maxOf(s.optLong("tip", 0), funds?.height ?: 0L, snapshot?.height ?: 0L)
         return WalletView(
-            s.optString("endpoint", identity.endpoint), funds, s.optLong("tip", 0), id, disk.ids(),
-            rec?.snapshot(id, chain), rec?.has("in") == true,
+            s.optString("endpoint", identity.endpoint), funds, height, id, disk.ids(),
+            snapshot, rec?.has("in") == true,
             if (rec?.has("out") == true) rec.getInt("to") else null,
             rec?.has("receipt") == true, s.optJSONObject("pending")?.getString("kind"),
             rec?.optLong("observed")
@@ -127,6 +129,8 @@ internal class Wallet(
                 require(old == null) { "RPC потерял зарегистрированный аккаунт" }
             } else {
                 if (old != null) require(funds.height >= old.getLong("height") && funds.nonce >= old.getLong("nonce"))
+                require(funds.height >= s.optLong("tip", 0)) { "Баланс со старой высоты" }
+                s.put("tip", funds.height)
                 s.put("account", JSONObject().put("available", funds.available).put("locked", funds.locked)
                     .put("nonce", funds.nonce).put("frozen", funds.frozen).put("height", funds.height))
             }
@@ -140,9 +144,16 @@ internal class Wallet(
         return f
     }
 
+    private fun remember(snap: Snapshot) {
+        val h = settings().optLong("tip", 0)
+        require(snap.height >= h) { "Снимок плана со старой высоты" }
+        slots.cache(snap)
+        if (snap.height > h) disk.update("settings") { it.put("tip", snap.height) }
+    }
+
     private fun cache(client: Rpc, id: String): Snapshot {
         val snap = requireNotNull(client.plan(id, chain)) { "План не найден в финализированном блоке" }
-        slots.cache(snap)
+        remember(snap)
         return snap
     }
 
@@ -178,7 +189,7 @@ internal class Wallet(
         val nonce = entry.getLong("nonce")
         fun observed(): Boolean {
             val snap = client.plan(id, chain) ?: return false
-            slots.cache(snap)
+            remember(snap)
             val ok = when (kind) {
                 "CFP1" -> snap.plan.encode().contentEquals(entry.bin("op"))
                 "CFB1" -> snap.book.rows[snap.plan.index(policy.account)] != null
@@ -255,15 +266,31 @@ internal class Wallet(
         tip(client)
         updateFunds(client)
         pending()?.let { if (!deliver(client, it, fresh = false)) return@synchronized true }
+        // A bad or unavailable plan must not prevent another recipient from getting paid.
+        // Never skip an ambiguous signed outbox entry or reuse its nonce.
+        var problem: Exception? = null
+        fun <T> inspect(block: () -> T): T? = try {
+            block()
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+            log("ERROR", "Сверка плана · ${e.javaClass.simpleName}")
+            if (problem == null) problem = e
+            null
+        }
+        data class Candidate(val id: String, val due: Boolean, val deadline: Long)
         val queue = disk.ids().mapNotNull { id ->
-            val rec = requireNotNull(disk.read(id))
-            val snap = rec.snapshot(id, chain)
-            if (snap.closed) null else id to snap.plan.deadline
-        }.sortedBy { it.second }
-        for ((id, _) in queue) {
-            val snap = cache(client, id)
-            val rec = requireNotNull(disk.read(id))
-            val due = slots.due(rec, snap) ?: continue
+            inspect {
+                val rec = requireNotNull(disk.read(id))
+                val snap = rec.snapshot(id, chain)
+                if (snap.closed) null else Candidate(id, slots.due(rec, snap) != null, snap.plan.deadline)
+            }
+        }.sortedWith(compareByDescending<Candidate> { it.due }.thenBy { it.deadline })
+        for (item in queue) {
+            val (snap, due) = inspect {
+                val snap = cache(client, item.id)
+                snap to slots.due(requireNotNull(disk.read(item.id)), snap)
+            } ?: continue
+            if (due == null) continue
             val top = tip(client)
             if (top.height + 1 >= snap.plan.deadline) {
                 log("L1", "Путь не успевает до H=${snap.plan.deadline}")
@@ -274,6 +301,7 @@ internal class Wallet(
             if (!signAndSend(client, top, snap.plan, f.nonce, top.fee, due.encode())) return@synchronized true
         }
         updateFunds(client)
+        problem?.let { throw it }
         pending() != null
     }
 }

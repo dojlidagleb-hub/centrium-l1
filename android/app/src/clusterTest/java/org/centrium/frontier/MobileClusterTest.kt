@@ -100,10 +100,10 @@ class MobileClusterTest {
                 val frames = Packets.frames(pay, mtu)
                 val reader = Reassembler()
                 val packet = frames.mapNotNull { reader.push(mtu, it) }.single()
-                val ack = load(to).slots.accept(id, packet)
+                val ack = load(to).slots.accept(id, packet).ack
                 val retry = load(from).slots.prepare(id, to, load(to).slots.request(id))
                 assertArrayEquals(packet, retry)
-                assertArrayEquals(ack, load(to).slots.accept(id, retry))
+                assertArrayEquals(ack, load(to).slots.accept(id, retry).ack)
                 load(from).slots.acknowledge(id, ack)
             }
             transfer(0, 1, 23)
@@ -112,8 +112,12 @@ class MobileClusterTest {
             val second = wallets[2].slots.request(id)
             val route = Route.issue(book, null, 2, devices[0])
             val branch = Packets.payment(book, second, route, devices[0])
-            Packets.verifyAck(book, 2, branch, wallets[2].slots.accept(id, branch))
+            Packets.verifyAck(book, 2, branch, wallets[2].slots.accept(id, branch).ack)
 
+            // An unrelated corrupt plan is reported, but the verified proof is still relayed.
+            val damaged = File(root, "wallet-3/${randomBytes(32).hex()}.cfj").apply { writeBytes(randomBytes(31)) }
+            assertThrows(javax.crypto.AEADBadTagException::class.java) { load(3).sync() }
+            assertTrue(damaged.delete())
             assertFalse(load(3).sync())
             val early = requireNotNull(clients[0].plan(id, 17))
             assertEquals(8, early.paid)
@@ -124,7 +128,7 @@ class MobileClusterTest {
             assertEquals(1, fork.forks)
             assertEquals(12, fork.terminal)
             assertEquals(8, fork.paid)
-            // Concurrent relays see already-finalized edges and should not spend a duplicate fee.
+            // Subsequent relays see already-finalized edges and should not spend a duplicate fee.
             wallets.forEach { assertFalse(it.sync()) }
             await(60) { clients.all { it.tip().height >= height } }
             val roots = clients.map { it.block(height) }.distinct()
