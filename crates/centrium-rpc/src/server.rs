@@ -48,6 +48,7 @@ fn rpc_err(code: i32, msg: impl Into<String>) -> ErrorObjectOwned {
 /// `crx_getPending`, `crx_getBlock`, and `crx_getFinality`.
 pub fn build_rpc_module(ctx: RpcContext) -> Result<RpcModule<RpcContext>, String> {
     let mut module = RpcModule::new(ctx);
+    crate::attestation::register(&mut module)?;
 
     module
         .register_method("crx_sendTx", |params, ctx, _| {

@@ -2,6 +2,7 @@
 
 //! JSON-RPC API (`jsonrpsee`) and CLI wallet library for Centrium L1.
 
+mod attestation;
 pub mod client;
 pub mod server;
 pub mod types;
