@@ -13,6 +13,20 @@ pub const MAX_PAYMENT: usize = 122 + 32 * (MAX_VERTICES - 1);
 pub const MIN_PAYMENT: usize = 154;
 pub const HEADER: usize = 8;
 
+/// v8 UUID in network byte order. A public discovery filter, never authentication.
+pub fn service_uuid(id: &[u8; 32], target: u8) -> [u8; 16] {
+    let digest = Sha256::new()
+        .chain_update(b"CFU1")
+        .chain_update(id)
+        .chain_update([target])
+        .finalize();
+    let mut service = [0; 16];
+    service.copy_from_slice(&digest[..16]);
+    service[6] = service[6] & 15 | 0x80;
+    service[8] = service[8] & 63 | 0x80;
+    service
+}
+
 pub(crate) fn sign(mut body: Vec<u8>, key: &SigningKey) -> Result<Vec<u8>> {
     let sig: Signature = key.try_sign(&body).map_err(|_| Error("ECDSA signing"))?;
     body.extend_from_slice(&sig.normalize_s().to_bytes());

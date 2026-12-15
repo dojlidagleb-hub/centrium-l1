@@ -39,6 +39,10 @@ fn shared_plan_rows_every_wire_message_and_all_fragment_boundaries() {
     let mut full = None;
     for hop in v["hops"].as_array().unwrap() {
         let to = hop["target"].as_u64().unwrap() as u8;
+        assert_eq!(
+            service_uuid(&book.plan().id(), to).as_slice(),
+            bytes(&hop["service"])
+        );
         let invoice = bytes(&hop["invoice"]);
         let payment = bytes(&hop["payment"]);
         let ack = bytes(&hop["ack"]);

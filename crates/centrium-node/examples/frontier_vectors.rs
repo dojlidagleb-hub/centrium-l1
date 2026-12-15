@@ -62,7 +62,7 @@ fn main() {
             "mtu":mtu, "frames":fragment(&send,mtu).unwrap().iter().map(|x|encode_hex(x)).collect::<Vec<_>>()
         }));
         messages.push(json!({
-            "target":to, "challenge":encode_hex(&challenge), "path":encode_hex(&route.encode()),
+            "service":encode_hex(&service_uuid(&plan.id(),to)), "target":to, "challenge":encode_hex(&challenge), "path":encode_hex(&route.encode()),
             "invoice":encode_hex(&ask), "payment":encode_hex(&send), "ack":encode_hex(&ack),
             "fragmentation":frames,
         }));

@@ -9,6 +9,16 @@ internal object Packets {
     const val HEADER = 8
     val PAYMENT = 154..474
 
+    /** UUIDv8 discovery filter in network byte order. Anyone knowing the plan can derive it. */
+    fun service(id: ByteArray, target: Int): java.util.UUID {
+        require(id.size == 32 && target in 1..11)
+        val digest = ("CFU1".ascii() + id + u8(target)).sha256()
+        digest[6] = ((digest[6].toInt() and 15) or 128).toByte()
+        digest[8] = ((digest[8].toInt() and 63) or 128).toByte()
+        val r = ByteBuffer.wrap(digest)
+        return java.util.UUID(r.long, r.long)
+    }
+
     fun invoiceBody(book: Book, target: Int, challenge: ByteArray): ByteArray {
         require(book.ready && target in 1 until book.plan.n && challenge.size == 16)
         return "CFI1".ascii() + book.plan.id + u8(target) + challenge

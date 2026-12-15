@@ -92,6 +92,7 @@ class ProtocolVectorsTest {
         for (k in 0 until hops.length()) {
             val h = hops.getJSONObject(k)
             val to = h.getInt("target")
+            assertEquals(h.getString("service"), Packets.service(plan.id, to).toString().replace("-", ""))
             val request = h.raw("invoice")
             val packet = h.raw("payment")
             val ack = h.raw("ack")
