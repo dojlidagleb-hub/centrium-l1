@@ -701,6 +701,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "centrium-frontier"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "getrandom 0.4.4",
+ "hmac",
+ "p256",
+ "proptest",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "centrium-node"
 version = "0.1.0"
 dependencies = [
@@ -760,6 +773,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "centrium-crypto",
+ "centrium-frontier",
  "commonware-codec",
  "proptest",
  "serde",
@@ -1391,6 +1405,15 @@ checksum = "e75b2483e97a5a7da73ac68a05b629f9c53cff58d8ed1c77866079e18b00dba5"
 dependencies = [
  "digest 0.10.7",
  "spin",
+]
+
+[[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]

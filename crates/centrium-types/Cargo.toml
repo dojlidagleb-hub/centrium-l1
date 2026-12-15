@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+centrium-frontier.workspace = true
 bytes = { workspace = true }
 centrium-crypto = { workspace = true }
 commonware-codec = { workspace = true }
