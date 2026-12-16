@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -176,31 +176,31 @@
     <header>
       <div>
         <div class="brand">Centrium L1 ($CRX) — Testnet Explorer & Demo Wallet</div>
-        <div class="muted">v0.1.0-testnet • Постквантовая гибридная сеть (Ed25519 + ML-DSA-65 + SLH-DSA) • Тестовые токены</div>
+        <div class="muted">v0.4.0-testnet • Hybrid network (Ed25519 + ML-DSA-65 + SLH-DSA) • Test tokens only</div>
       </div>
-      <div id="syncBadge" class="badge">Подключение к узлам...</div>
+      <div id="syncBadge" class="badge">Connecting to nodes...</div>
     </header>
 
     <div class="kpis">
       <div class="card">
-        <div class="kpi-label">Финализированная высота</div>
+        <div class="kpi-label">Finalized height</div>
         <div id="kpiHeight" class="kpi-val">—</div>
         <div id="kpiRoot" class="kpi-sub">state_root: —</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Сеть валидаторов (Simplex PQ)</div>
+        <div class="kpi-label">Validators (Simplex PQ)</div>
         <div id="kpiNodes" class="kpi-val">— / 4</div>
-        <div id="kpiSyncSub" class="kpi-sub">Проверка консенсуса...</div>
+        <div id="kpiSyncSub" class="kpi-sub">Checking consensus...</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Активные Pending-переводы</div>
+        <div class="kpi-label">Pending transfers</div>
         <div id="kpiPendings" class="kpi-val">0</div>
-        <div class="kpi-sub">Undo Window = 43 200 блоков (~12 ч)</div>
+        <div class="kpi-sub">Undo Window = 43,200 blocks (about 12 h)</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Порог финализации</div>
+        <div class="kpi-label">Finality threshold</div>
         <div id="kpiCert" class="kpi-val" style="font-size:18px">—</div>
-        <div id="kpiSlh" class="kpi-sub">SLH-чекпоинт: каждые 3 600 блоков</div>
+        <div id="kpiSlh" class="kpi-sub">SLH checkpoint every 3,600 blocks</div>
       </div>
     </div>
 
@@ -208,52 +208,52 @@
 
     <div class="grid">
       <div class="card">
-        <h2>Демо-кошелёк ($CRX v3)</h2>
+        <h2>Demo wallet ($CRX v3)</h2>
         <div class="row">
-          <input id="newWalletName" class="grow" placeholder="Имя кошелька (например: alice)" maxlength="32" />
-          <button id="btnCreateWallet" class="green">Создать PQ-кошелёк</button>
+          <input id="newWalletName" class="grow" placeholder="Wallet name (example: alice)" maxlength="32" />
+          <button id="btnCreateWallet" class="green">Create hybrid wallet</button>
         </div>
         <div class="muted" style="margin-top:6px">
-          Создание генерирует пару Ed25519 + ML-DSA-65 + SLH-DSA и регистрирует аккаунт в блокчейне (депозит 0.5 CRX списывается с крана).
+          Generates Ed25519, ML-DSA-65 and SLH-DSA keys and registers the account on-chain (the faucet covers the 0.5 CRX deposit).
         </div>
 
-        <h3>Кошельки</h3>
+        <h3>Wallets</h3>
         <div id="walletList" class="wallet-list"></div>
 
-        <h3>Управление выбранным кошельком: <span id="selectedLabel" class="mono">не выбран</span></h3>
+        <h3>Selected wallet <span id="selectedLabel" class="mono">None</span></h3>
         <div class="row" style="margin-bottom:10px">
-          <button id="btnFaucet" class="green" disabled>+5 000 CRX с крана</button>
-          <button id="btnFreeze" class="amber" disabled>Заморозить (Freeze)</button>
-          <button id="btnUnfreeze" disabled>Разморозить (SLH-DSA)</button>
-          <button id="btnRotate" disabled>Сменить ключ (SLH-DSA Rotate)</button>
+          <button id="btnFaucet" class="green" disabled>+5,000 CRX from faucet</button>
+          <button id="btnFreeze" class="amber" disabled>Freeze (Freeze)</button>
+          <button id="btnUnfreeze" disabled>Unfreeze (SLH-DSA)</button>
+          <button id="btnRotate" disabled>Rotate key (SLH-DSA Rotate)</button>
         </div>
 
-        <h3>Отправить перевод (Transfer)</h3>
+        <h3>Send a transfer (Transfer)</h3>
         <div class="row" style="margin-bottom:8px">
           <select id="toPreset" class="grow"></select>
-          <input id="toCustom" class="grow mono" placeholder="Или вставьте 64-hex AccountId" />
+          <input id="toCustom" class="grow mono" placeholder="Or paste 64-hex AccountId" />
         </div>
         <div class="row">
-          <input id="sendAmount" type="number" step="any" min="0.000000001" placeholder="Сумма в CRX (например: 100 или 1500)" class="grow" />
-          <button id="btnSend" disabled>Отправить CRX</button>
+          <input id="sendAmount" type="number" step="any" min="0.000000001" placeholder="Amount in CRX (e.g. 100 or 1500)" class="grow" />
+          <button id="btnSend" disabled>Send CRX</button>
         </div>
         <div class="muted" style="margin-top:6px">
-          Подсказка: перевод &gt; max(1 000 CRX, balance / 10) на новый адрес (не из контактов) уходит в <b>Pending</b> и может быть отменён на Lane 0.
+          A transfer &gt; max(1,000 CRX, balance / 10) to a new address outside your contacts goes into <b>Pending</b> and can be cancelled on Lane 0.
         </div>
 
-        <h3>Активные Pending-переводы</h3>
+        <h3>Pending transfers</h3>
         <div id="pendingList" class="wallet-list"></div>
 
-        <h3>Журнал операций</h3>
-        <pre id="opLog" class="log">Готов к работе. Создайте кошелёк (например: alice и bob) или выберите кран.</pre>
+        <h3>Activity</h3>
+        <pre id="opLog" class="log">Ready. Create wallets (e.g. alice and bob) or select the faucet.</pre>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:18px;">
         <div class="card">
-          <h2>Последние финализированные блоки</h2>
+          <h2>Recent finalized blocks</h2>
           <table>
             <thead>
-              <tr><th>Высота</th><th>Txs</th><th>Хеш блока</th><th>State Root</th></tr>
+              <tr><th>Height</th><th>Txs</th><th>Block hash</th><th>State Root</th></tr>
             </thead>
             <tbody id="blocksBody"></tbody>
           </table>
@@ -261,10 +261,10 @@
         </div>
 
         <div class="card">
-          <h2>Проверка любого аккаунта</h2>
+          <h2>Look up an account</h2>
           <div class="row">
             <input id="lookupId" class="grow mono" placeholder="64-hex AccountId" />
-            <button id="btnLookup">Проверить</button>
+            <button id="btnLookup">Check</button>
           </div>
           <pre id="lookupResult" class="log" style="display:none"></pre>
         </div>
@@ -281,7 +281,7 @@
     function fmtCrx(base) {
       if (base === null || base === undefined) return "0 CRX";
       const num = Number(base) / CRX_UNIT;
-      return num.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " CRX";
+      return num.toLocaleString("en-US", { maximumFractionDigits: 4 }) + " CRX";
     }
 
     function shortHex(h) {
@@ -291,7 +291,7 @@
 
     function appendLog(msg) {
       const box = document.getElementById("opLog");
-      const ts = new Date().toLocaleTimeString("ru-RU");
+      const ts = new Date().toLocaleTimeString("en-US");
       box.textContent = `[${ts}] ${msg}\n` + box.textContent;
     }
 
@@ -323,28 +323,28 @@
       document.getElementById("btnUnfreeze").disabled = !has;
       document.getElementById("btnRotate").disabled = !has;
       document.getElementById("btnSend").disabled = !has;
-      document.getElementById("selectedLabel").textContent = w ? `${w.name} (${shortHex(w.account_id)})` : "не выбран";
+      document.getElementById("selectedLabel").textContent = w ? `${w.name} (${shortHex(w.account_id)})` : "None";
     }
 
     function renderOverview(ov) {
       const badge = document.getElementById("syncBadge");
       badge.className = "badge " + (ov.in_sync && ov.online_count === 4 ? "ok" : "warn");
       badge.textContent = ov.in_sync
-        ? `Синхронно (${ov.online_count}/4 нод)`
-        : `Рассинхрон / узлы онлайн: ${ov.online_count}/4`;
+        ? `In sync (${ov.online_count}/4 nodes)`
+        : `Out of sync / online: ${ov.online_count}/4`;
 
       document.getElementById("kpiHeight").textContent = ov.common_height ?? "—";
       document.getElementById("kpiRoot").textContent = `state_root: ${shortHex(ov.common_state_root)}`;
       document.getElementById("kpiNodes").textContent = `${ov.online_count} / 4`;
-      document.getElementById("kpiSyncSub").textContent = ov.in_sync ? "state_root совпадает побайтово" : "Ожидание консенсуса";
+      document.getElementById("kpiSyncSub").textContent = ov.in_sync ? "state_root matches byte for byte" : "Waiting for consensus";
       document.getElementById("kpiPendings").textContent = String((ov.pendings || []).length);
 
       const n0 = (ov.nodes || [])[0];
       if (n0 && n0.online) {
-        document.getElementById("kpiCert").textContent = n0.has_cert ? "BFT Сертификат OK" : "Genesis";
+        document.getElementById("kpiCert").textContent = n0.has_cert ? "BFT Certificate OK" : "Genesis";
         document.getElementById("kpiSlh").textContent = n0.last_slh_checkpoint
-          ? `SLH-чекпоинт: высота ${n0.last_slh_checkpoint.height}`
-          : `SLH-чекпоинт: каждые 3 600 блоков (chain_id=${n0.chain_id})`;
+          ? `SLH checkpoint at height ${n0.last_slh_checkpoint.height}`
+          : `SLH checkpoint every 3,600 blocks (chain_id=${n0.chain_id})`;
       }
 
       const nodesGrid = document.getElementById("nodesGrid");
@@ -396,7 +396,7 @@
       if (pendings.length === 0) {
         const empty = document.createElement("div");
         empty.className = "muted";
-        empty.textContent = "Активных Pending-переводов нет.";
+        empty.textContent = "No pending transfers.";
         pList.appendChild(empty);
       } else {
         for (const p of pendings) {
@@ -414,7 +414,7 @@
             const btn = document.createElement("button");
             btn.className = "red";
             btn.style.marginTop = "6px";
-            btn.textContent = `Отменить с ${ownerWallet.name} (Lane 0)`;
+            btn.textContent = `Cancel from ${ownerWallet.name} (Lane 0)`;
             btn.disabled = busy;
             btn.addEventListener("click", () => runCancel(ownerWallet.name, p.id));
             item.appendChild(btn);
@@ -438,7 +438,7 @@
       select.replaceChildren();
       const optPlaceholder = document.createElement("option");
       optPlaceholder.value = "";
-      optPlaceholder.textContent = "-- Выберите кошелёк-получатель --";
+      optPlaceholder.textContent = "-- Choose a recipient wallet --";
       select.appendChild(optPlaceholder);
 
       for (const w of wallets) {
@@ -458,7 +458,7 @@
         top.className = "wallet-top";
         const nameEl = document.createElement("span");
         nameEl.className = "wallet-name";
-        nameEl.textContent = w.is_faucet ? `${w.name} (Кран)` : w.name;
+        nameEl.textContent = w.is_faucet ? `${w.name} (Faucet)` : w.name;
 
         const right = document.createElement("div");
         right.className = "row";
@@ -470,7 +470,7 @@
         }
         const bal = document.createElement("span");
         bal.className = "mono";
-        bal.textContent = w.state ? fmtCrx(w.state.balance) : "не в стейте";
+        bal.textContent = w.state ? fmtCrx(w.state.balance) : "absent from state";
         right.appendChild(bal);
         top.append(nameEl, right);
 
@@ -492,7 +492,7 @@
     async function loadBlockDetail(height) {
       const box = document.getElementById("blockDetail");
       box.style.display = "block";
-      box.textContent = `Загрузка блока #${height}...`;
+      box.textContent = `Loading block #${height}...`;
       try {
         const data = await apiJson(`/api/block/${height}`);
         const b = data.block;
@@ -514,7 +514,7 @@
         }, null, 2);
         box.appendChild(pre);
       } catch (err) {
-        box.textContent = `Ошибка загрузки блока: ${err.message}`;
+        box.textContent = `Could not load block: ${err.message}`;
       }
     }
 
@@ -525,7 +525,7 @@
         renderOverview(data.overview || {});
       } catch (err) {
         document.getElementById("syncBadge").className = "badge err";
-        document.getElementById("syncBadge").textContent = `Ошибка опроса: ${err.message}`;
+        document.getElementById("syncBadge").textContent = `Polling failed: ${err.message}`;
       }
     }
 
@@ -537,7 +537,7 @@
         appendLog(`OK (${label}): ${JSON.stringify(res)}`);
         await refreshAll();
       } catch (err) {
-        appendLog(`ОТКЛОНЕНО (${label}): ${err.message}`);
+        appendLog(`REJECTED (${label}): ${err.message}`);
       } finally {
         setBusy(false);
       }
@@ -551,8 +551,8 @@
 
     document.getElementById("btnCreateWallet").addEventListener("click", () => {
       const name = document.getElementById("newWalletName").value.trim();
-      if (!name) return appendLog("Введите имя нового кошелька");
-      withAction(`Создание кошелька '${name}'`, async () => {
+      if (!name) return appendLog("Enter a new wallet name");
+      withAction(`Creating wallet '${name}'`, async () => {
         const res = await apiJson("/api/wallet/create", "POST", { name });
         selectedWallet = name;
         document.getElementById("newWalletName").value = "";
@@ -562,7 +562,7 @@
 
     document.getElementById("btnFaucet").addEventListener("click", () => {
       if (!selectedWallet) return;
-      withAction(`Кран +5 000 CRX -> ${selectedWallet}`, () =>
+      withAction(`Faucet +5,000 CRX -> ${selectedWallet}`, () =>
         apiJson("/api/wallet/faucet", "POST", { name: selectedWallet, amount_crx: "5000" })
       );
     });
@@ -594,8 +594,8 @@
       const preset = document.getElementById("toPreset").value.trim();
       const toId = custom || preset;
       const amountCrx = document.getElementById("sendAmount").value.trim();
-      if (!toId) return appendLog("Выберите получателя или вставьте AccountId");
-      if (!amountCrx) return appendLog("Укажите сумму CRX");
+      if (!toId) return appendLog("Select a recipient or paste an AccountId");
+      if (!amountCrx) return appendLog("Enter an amount in CRX");
       withAction(`Transfer ${amountCrx} CRX (${selectedWallet} -> ${shortHex(toId)})`, () =>
         apiJson("/api/wallet/send", "POST", { from: selectedWallet, to_id: toId, amount_crx: amountCrx })
       );
@@ -609,7 +609,7 @@
         const res = await apiJson(`/api/account/${encodeURIComponent(id)}`);
         out.textContent = JSON.stringify(res, null, 2);
       } catch (err) {
-        out.textContent = `Ошибка: ${err.message}`;
+        out.textContent = `Error: ${err.message}`;
       }
     });
 

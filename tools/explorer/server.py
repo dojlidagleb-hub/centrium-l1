@@ -58,7 +58,7 @@ class RateLimiter:
             if len(q) >= self.max_requests:
                 raise ExplorerError(
                     HTTPStatus.TOO_MANY_REQUESTS,
-                    f"Слишком много запросов ({label}). Подождите немного.",
+                    f"Too many requests ({label}). Try again shortly.",
                 )
             q.append(now)
 
@@ -93,21 +93,21 @@ def rpc_call(rpc_url: str, method: str, params: list[Any], timeout: float = 2.5)
 
 def parse_crx_amount(raw: Any) -> int:
     if isinstance(raw, bool) or raw is None:
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Укажите сумму в CRX")
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Enter an amount in CRX")
     try:
         dec = Decimal(str(raw).strip())
     except InvalidOperation as exc:
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Некорректная сумма CRX: {raw}") from exc
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Invalid CRX amount: {raw}") from exc
     if dec <= 0:
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Сумма должна быть больше 0")
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Amount must exceed 0")
     scaled = dec * ONE_CRX
     if scaled != int(scaled):
         raise ExplorerError(
-            HTTPStatus.BAD_REQUEST, "Поддерживается точность не более 9 знаков после запятой"
+            HTTPStatus.BAD_REQUEST, "At most 9 decimal places are supported"
         )
     base_units = int(scaled)
     if base_units > (2**64 - 1):
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Сумма превышает u64")
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Amount exceeds u64")
     return base_units
 
 
@@ -115,22 +115,22 @@ def validate_wallet_name(name: Any) -> str:
     if not isinstance(name, str) or not WALLET_NAME_RE.fullmatch(name):
         raise ExplorerError(
             HTTPStatus.BAD_REQUEST,
-            "Имя кошелька: 1-32 символа (латиница, цифры, '_' или '-')",
+            "Wallet name must be 1–32 characters (letters, digits, '_' or '-')",
         )
     if name.lower() == "faucet":
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Имя 'faucet' зарезервировано")
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, "The name 'faucet' is reserved")
     return name
 
 
 def validate_hex64(value: Any, label: str) -> str:
     if not isinstance(value, str):
-        raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Ожидалась hex-строка для {label}")
+        raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Expected a hex string for {label}")
     cleaned = value.strip()
     if cleaned.startswith("0x") or cleaned.startswith("0X"):
         cleaned = cleaned[2:]
     if not HEX64_RE.fullmatch(cleaned):
         raise ExplorerError(
-            HTTPStatus.BAD_REQUEST, f"{label} должен содержать ровно 64 hex-символа"
+            HTTPStatus.BAD_REQUEST, f"{label} must contain exactly 64 hex characters"
         )
     return cleaned.lower()
 
@@ -169,7 +169,7 @@ class ExplorerState:
             )
         except subprocess.TimeoutExpired as exc:
             raise ExplorerError(
-                HTTPStatus.GATEWAY_TIMEOUT, "Превышен таймаут подтверждения транзакции (45 с)"
+                HTTPStatus.GATEWAY_TIMEOUT, "Timed out waiting for transaction confirmation (45 s)"
             ) from exc
 
         if proc.returncode != 0:
@@ -303,10 +303,10 @@ class ExplorerState:
     def create_wallet(self, body: dict[str, Any]) -> dict[str, Any]:
         name = validate_wallet_name(body.get("name"))
         if not self.faucet_path.exists():
-            raise ExplorerError(HTTPStatus.SERVICE_UNAVAILABLE, "Кран faucet.json не найден")
+            raise ExplorerError(HTTPStatus.SERVICE_UNAVAILABLE, "Faucet file faucet.json was not found")
         target = self.wallet_path(name)
         if target.exists():
-            raise ExplorerError(HTTPStatus.CONFLICT, f"Кошелёк '{name}' уже существует")
+            raise ExplorerError(HTTPStatus.CONFLICT, f"Wallet '{name}' already exists")
 
         with self.op_lock:
             demo_count = sum(
@@ -315,10 +315,10 @@ class ExplorerState:
             if demo_count >= MAX_DEMO_WALLETS:
                 raise ExplorerError(
                     HTTPStatus.TOO_MANY_REQUESTS,
-                    f"Достигнут лимит демо-кошельков ({MAX_DEMO_WALLETS})",
+                    f"Demo wallet limit reached ({MAX_DEMO_WALLETS})",
                 )
             if target.exists():
-                raise ExplorerError(HTTPStatus.CONFLICT, f"Кошелёк '{name}' уже существует")
+                raise ExplorerError(HTTPStatus.CONFLICT, f"Wallet '{name}' already exists")
             keygen_res = self.run_wallet(["keygen", "--out", str(target)])
             try:
                 res = self.run_wallet(
@@ -346,15 +346,15 @@ class ExplorerState:
         name = validate_wallet_name(body.get("name"))
         target = self.wallet_path(name)
         if not target.exists():
-            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Кошелёк '{name}' не найден")
+            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Wallet '{name}' not found")
         raw_amount = body.get("amount_crx", "5000")
         try:
             dec = Decimal(str(raw_amount).strip())
         except InvalidOperation as exc:
-            raise ExplorerError(HTTPStatus.BAD_REQUEST, "Некорректная сумма CRX") from exc
+            raise ExplorerError(HTTPStatus.BAD_REQUEST, "Invalid CRX amount") from exc
         if dec > MAX_FAUCET_CRX:
             raise ExplorerError(
-                HTTPStatus.BAD_REQUEST, f"Максимум за один запрос крана: {MAX_FAUCET_CRX} CRX"
+                HTTPStatus.BAD_REQUEST, f"Maximum per faucet request: {MAX_FAUCET_CRX} CRX"
             )
         amount = parse_crx_amount(raw_amount)
         to_id = self.read_public_wallet_meta(target)["account_id"]
@@ -380,8 +380,8 @@ class ExplorerState:
         sender_name = validate_wallet_name(body.get("from"))
         sender_path = self.wallet_path(sender_name)
         if not sender_path.exists():
-            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Кошелёк '{sender_name}' не найден")
-        to_id = validate_hex64(body.get("to_id"), "AccountId получателя")
+            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Wallet '{sender_name}' not found")
+        to_id = validate_hex64(body.get("to_id"), "recipient AccountId")
         amount = parse_crx_amount(body.get("amount_crx"))
 
         with self.op_lock:
@@ -405,7 +405,7 @@ class ExplorerState:
         wallet_name = validate_wallet_name(body.get("wallet"))
         wallet_path = self.wallet_path(wallet_name)
         if not wallet_path.exists():
-            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Кошелёк '{wallet_name}' не найден")
+            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Wallet '{wallet_name}' not found")
         pending_id = validate_hex64(body.get("pending_id"), "pending_id")
 
         with self.op_lock:
@@ -427,7 +427,7 @@ class ExplorerState:
         wallet_name = validate_wallet_name(body.get("wallet"))
         wallet_path = self.wallet_path(wallet_name)
         if not wallet_path.exists():
-            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Кошелёк '{wallet_name}' не найден")
+            raise ExplorerError(HTTPStatus.NOT_FOUND, f"Wallet '{wallet_name}' not found")
 
         with self.op_lock:
             res = self.run_wallet(
@@ -465,18 +465,18 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError as exc:
-                raise ExplorerError(HTTPStatus.BAD_REQUEST, "Некорректный Content-Length") from exc
+                raise ExplorerError(HTTPStatus.BAD_REQUEST, "Invalid Content-Length") from exc
             if length <= 0 or length > MAX_POST_BYTES:
                 raise ExplorerError(
-                    HTTPStatus.BAD_REQUEST, f"Размер тела должен быть от 1 до {MAX_POST_BYTES} байт"
+                    HTTPStatus.BAD_REQUEST, f"Body size must be between 1 and {MAX_POST_BYTES} bytes"
                 )
             raw = self.rfile.read(length)
             try:
                 parsed = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Некорректный JSON: {exc}") from exc
+                raise ExplorerError(HTTPStatus.BAD_REQUEST, f"Invalid JSON: {exc}") from exc
             if not isinstance(parsed, dict):
-                raise ExplorerError(HTTPStatus.BAD_REQUEST, "Ожидался JSON-объект")
+                raise ExplorerError(HTTPStatus.BAD_REQUEST, "Expected a JSON object")
             return parsed
 
         def client_ip(self) -> str:
@@ -529,11 +529,11 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
                 if path.startswith("/api/block/"):
                     raw_h = path[len("/api/block/") :]
                     if not raw_h.isdigit():
-                        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Высота блока должна быть числом")
+                        raise ExplorerError(HTTPStatus.BAD_REQUEST, "Block height must be a number")
                     h = int(raw_h)
                     block = rpc_call(state.primary_rpc(), "crx_getBlock", [h])
                     if block is None:
-                        raise ExplorerError(HTTPStatus.NOT_FOUND, f"Блок {h} не найден")
+                        raise ExplorerError(HTTPStatus.NOT_FOUND, f"Block {h} not found")
                     finality = rpc_call(state.primary_rpc(), "crx_getFinality", [h])
                     self.send_json(HTTPStatus.OK, {"block": block, "finality": finality})
                     return
@@ -558,12 +558,12 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
                         length = int(self.headers.get("Content-Length", "0"))
                     except ValueError as exc:
                         raise ExplorerError(
-                            HTTPStatus.BAD_REQUEST, "Некорректный Content-Length"
+                            HTTPStatus.BAD_REQUEST, "Invalid Content-Length"
                         ) from exc
                     if length <= 0 or length > MAX_POST_BYTES:
                         raise ExplorerError(
                             HTTPStatus.BAD_REQUEST,
-                            f"Размер RPC-запроса должен быть от 1 до {MAX_POST_BYTES} байт",
+                            f"RPC request size must be between 1 and {MAX_POST_BYTES} bytes",
                         )
                     raw_body = self.rfile.read(length)
                     req = urllib.request.Request(
@@ -592,11 +592,11 @@ def make_handler(state: ExplorerState) -> type[BaseHTTPRequestHandler]:
                 body = self.read_json_body()
                 ip = self.client_ip()
                 if path.startswith("/api/wallet/"):
-                    state.write_limiter.check(ip, "операции кошелька")
+                    state.write_limiter.check(ip, "wallet operations")
                 if path == "/api/wallet/create":
                     self.send_json(HTTPStatus.OK, state.create_wallet(body))
                 elif path == "/api/wallet/faucet":
-                    state.faucet_limiter.check(ip, "кран CRX")
+                    state.faucet_limiter.check(ip, "faucet CRX")
                     self.send_json(HTTPStatus.OK, state.faucet_fund(body))
                 elif path == "/api/wallet/send":
                     self.send_json(HTTPStatus.OK, state.send_transfer(body))
