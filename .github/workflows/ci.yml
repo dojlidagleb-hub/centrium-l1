@@ -4,17 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   check:
-    name: Build, Test, Clippy, Fmt & Deny
+    name: Native L1, shared vectors, Android wallet and four-validator integration
+    timeout-minutes: 75
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Install system build dependencies
         run: |
@@ -23,13 +32,13 @@ jobs:
             build-essential cmake nasm pkg-config libssl-dev clang python3
 
       - name: Install Rust toolchain (1.100.1)
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: "1.100.1"
           components: clippy, rustfmt
 
       - name: Cache Cargo registry and build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Check formatting
         run: |
@@ -41,6 +50,12 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace --locked
+
+      - name: Verify the shared registration, signed messages and every ATT fragment in Rust
+        run: cargo test --locked -p centrium-node --test protocol_vectors
+
+      - name: Check the Frontier fuzz target
+        run: cargo check --locked --manifest-path fuzz/Cargo.toml --bin frontier_wire
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -69,3 +84,48 @@ jobs:
 
       - name: Run 4-node Hybrid PQ RPC & Wallet E2E cluster gate
         run: bash ./scripts/e2e_cluster.sh
+
+      - name: Install JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Validate Wrapper and cache Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Install Android SDK 35 components
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Kotlin vectors, real four-node mobile flow, lint and debug APKs
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon -PcentriumBin="$GITHUB_WORKSPACE/target/debug" \
+            testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+
+      - name: Upload wallet and instrumentation APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Centrium-Frontier-testnet-debug
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  proof:
+    name: Frontier collateral and irrevocability theorems
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the Lean release and check the proof with warnings as errors
+        run: |
+          archive="$RUNNER_TEMP/lean-4.22.0-linux.tar.zst"
+          curl -fsSL --retry 3 -o "$archive" \
+            https://github.com/leanprover/lean4/releases/download/v4.22.0/lean-4.22.0-linux.tar.zst
+          echo "85097a4d659fe388193a5efb0c413b880e101f1290cc41d00eb60847b18f064e  $archive" | sha256sum -c -
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/lean-4.22.0-linux/bin/lean" -DwarningAsError=true formal/Frontier.lean

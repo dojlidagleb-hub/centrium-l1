@@ -3,7 +3,7 @@
     <base-config cleartextTrafficPermitted="false" />
     <!-- Development only. Reach a local testnet using adb reverse. -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain>127.0.0.1</domain>
-        <domain>localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>
