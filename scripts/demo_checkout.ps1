@@ -1,7 +1,7 @@
 # Run only the included testnet checkout in a container with no network.
 $ErrorActionPreference = 'Stop'
 $Base = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$Binary = 'artifacts/Frontier-0.3.0/bin/centrium-node'
+$Binary = 'artifacts/0.4.0-testnet/bin/centrium-node'
 if (Test-Path -LiteralPath (Join-Path $Base $Binary) -PathType Leaf) {
     $Node = "/workspace/$Binary"
     $Volumes = @()

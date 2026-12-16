@@ -1,28 +1,15 @@
-# Проверка математической модели
+# Check the mathematical model
 
-Запустите `lean -DwarningAsError=true formal/Frontier.lean` из корня проекта
-с [Lean 4.22.0](https://github.com/leanprover/lean4/releases/tag/v4.22.0).
-Достаточно стандартной библиотеки. В CI зафиксирована контрольная сумма
-архива для Linux x86-64.
+Run `lean -DwarningAsError=true formal/Frontier.lean` from the workspace root with [Lean 4.22.0](https://github.com/leanprover/lean4/releases/tag/v4.22.0). Only the standard library is required. CI pins the Linux x86-64 archive digest.
 
-| Теорема | Утверждение |
+| Theorem | Statement |
 |---|---|
-| `merge_valid` и `merge_least` | Объединение допустимых наблюдений допустимо и является их точной верхней гранью по включению. |
-| `conditional_exact` | Совпадают множества бюджетов, покрывающих все продолжения и все допустимые границы. |
-| `exactly_irrevocable` | Сохраняются во всех продолжениях ровно те текущие терминалы, которые являются стоками исходного графа. |
-| `minimal_locked` | После выплаты стокам бюджета b достаточно тогда и только тогда, когда он не меньше условного резерва за вычетом уже выплаченного. |
-| `release_conserves` и `close_conserves` | Разность резервов, новые выплаты и остаток в сумме дают предыдущий остаток. |
+| `merge_valid` and `merge_least` | Union is valid and the least upper bound of valid observations ordered by inclusion. |
+| `conditional_exact` | Budgets covering all continuations coincide with budgets covering all feasible frontiers. |
+| `exactly_irrevocable` | The current terminals that persist in every continuation are exactly the sinks of the original graph among those terminals. |
+| `minimal_locked` | After paying sinks, budget b suffices exactly when it covers the conditional reserve minus payouts already made. |
+| `release_conserves` and `close_conserves` | The reserve decrease returned to the sponsor, new payments and remaining balance sum to the previous balance. |
 
-Определение `Valid` требует, чтобы для каждого предъявленного ребра был
-предъявлен префикс до его источника. Раскрытие всех разрешений из любого
-достижимого множества допустимо в модели полного копирования. Вес множеств
-монотонен и принимает значения в натуральных числах. Для денежных сумм
-используется аддитивный вес. Существование оптимума в последних трёх
-утверждениях дано как гипотеза `Optimal`. На конечном графе оно следует
-из непустого конечного перебора.
+`Valid` requires an observed prefix to the source of every observed edge. The full-copy model permits disclosing every authorization from any reachable set. Set weight is monotone and natural-valued. Monetary weights are additive. The last three statements take the existence of an optimum as the hypothesis `Optimal`. On a finite graph it follows by enumerating a finite nonempty family.
 
-В выводе `#print axioms` графовые утверждения не используют аксиом.
-Арифметические используют `propext` и `Quot.sound`. Нет `sorryAx`.
-Проверка относится к абстрактному контракту. Соответствие кодекам,
-исполнению блоков, проверке подписей, физической передаче и доставке до H
-проверяется отдельно. См. [спецификацию](../docs/WHITEPAPER.md).
+The `#print axioms` output lists no axioms for the graph results. Arithmetic results use `propext` and `Quot.sound`. No result uses `sorryAx`. The proof applies to the abstract contract. Codecs, block execution, signature verification, physical transmission and delivery before H have separate obligations. See the [specification](../docs/WHITEPAPER.md).

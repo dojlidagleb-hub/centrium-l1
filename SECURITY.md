@@ -1,8 +1,8 @@
 # Security Policy & Open Testnet Review
 
-Centrium L1 (`v0.1.x-testnet`) is an open-source post-quantum Layer-1 core undergoing public community review and adversarial testing. It has **not yet undergone an external formal cryptographic audit** and is not intended for mainnet value custody.
+Centrium L1 (Frontier testnet) is an open-source post-quantum Layer-1 core undergoing public community review and adversarial testing. It has **not yet undergone an external formal cryptographic audit** and is not intended for mainnet value custody.
 
-## Frontier research branch
+## Frontier testnet
 
 Use an isolated chain with test-only funds. Frontier changes consensus rules
 and needs a coordinated upgrade. Neither a production activation nor a state
@@ -10,7 +10,7 @@ migration is provided. The Lean results cover the mathematical accounting
 model. The binaries and the assumptions linking a mobile device to observed
 chain state have not been verified end to end by a proof assistant.
 
-Treat device status and authorization separately. Android 0.3 can pin a static
+Treat device status and authorization separately. The Android wallet can pin a static
 committee before the first plan. Positive plan reads then require signed
 inclusion proofs. Authenticate the complete fingerprint independently and
 never reuse the public development seeds for real decisions. The selected
@@ -20,7 +20,11 @@ and use one durable order register for all cashiers. See [CFW1](docs/RECEIPTS.md
 HMAC key and wrapping key can have different security levels. The application
 can use software-backed storage. The optional server check covers the P-256
 key when issued. See [attestation policy](docs/ATTESTATION.md).
-Debug builds allow debugging and must never hold assets of value.
+All builds are for test funds only. The GitHub testnet APK is a separate
+non-debuggable package. Verify both the [APK and signing certificate](docs/ANDROID.md)
+before installation. Lab builds allow instrumentation and debugging. Files, logs and
+receipts can reveal accounts, amounts, device bindings and timing. Use disposable
+test identities and redact private data before sharing reports.
 
 A plan is public. Its sponsor can lose the full signed reserve plus fees,
 including when an authorized device is copied. An outgoing payment may have
