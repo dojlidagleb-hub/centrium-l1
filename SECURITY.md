@@ -2,6 +2,31 @@
 
 Centrium L1 (`v0.1.x-testnet`) is an open-source post-quantum Layer-1 core undergoing public community review and adversarial testing. It has **not yet undergone an external formal cryptographic audit** and is not intended for mainnet value custody.
 
+## Frontier research branch
+
+Use an isolated chain with test-only funds. Frontier changes consensus rules
+and needs a coordinated upgrade. Neither a production activation nor a state
+migration is provided. The Lean results cover the mathematical accounting
+model. The binaries and the assumptions linking a mobile device to observed
+chain state have not been verified end to end by a proof assistant.
+
+Treat device status and authorization separately. The Android client trusts
+the selected RPC, including its view of finalized state. Its P-256 key,
+HMAC key and wrapping key can have different security levels. The application
+can use software-backed storage. The optional server check covers the P-256
+key when issued. See [attestation policy](docs/ATTESTATION.md).
+Debug builds allow debugging and must never hold assets of value.
+
+A plan is public. Its sponsor can lose the full signed reserve plus fees,
+including when an authorized device is copied. An outgoing payment may have
+been observed even if no ACK returns. Never release a second item on a repeat.
+Full coverage assumes the recipient keeps control of its outgoing permissions
+and gets a valid proof included before the closing height. There is no
+general guarantee against censorship, rollback of a local journal or missing
+the deadline. Freezing a sponsor does not revoke already granted rights.
+Keep registrations, logs, certificates and testnet key files out of public
+issues. See [limits and test evidence](docs/FINAL_REPORT.md).
+
 ## Supported Versions
 
 | Version | Status |

@@ -12,6 +12,26 @@
 
 [Live Landing Page](https://dojlidagleb-hub.github.io/centrium-l1/) · [Releases](https://github.com/dojlidagleb-hub/centrium-l1/releases) · [Security & Bug Hunting](./SECURITY.md) · [Wire v3.1.1 Vectors](./testvectors/README.md)
 
+## Frontier offline testnet
+
+This branch adds an experimental consensus rule and a native Android 12+ wallet.
+Use a fresh, isolated testnet with all validators on this revision. The existing
+tagged releases and the web demo do not implement these operations. Do not
+use production keys or funds.
+
+The sponsor authorizes a bounded directed acyclic graph and escrows the exact
+maximum joint payout under the full-copying model. A recipient can forward a
+claim to a known next vertex while both devices are offline. Each additional
+hop adds 32 bytes. Present a valid path before the closing block. A Bluetooth
+receipt alone cannot guarantee inclusion. Holders who forward give up their
+own claim. The participant graph is public. A mobile wallet trusts its
+configured RPC for finalized reads. The BLE authentication layer uses P-256.
+
+[Research](docs/STATE_OF_THE_ART.md) · [Design review](docs/DESIGN_REVIEW.md) ·
+[Specification](docs/WHITEPAPER.md) · [Lean proofs](formal/README.md) ·
+[Build, lab and field test](docs/ANDROID.md) · [Results](docs/FINAL_REPORT.md) ·
+[Shared Rust and Kotlin vectors](test-vectors/README.md)
+
 ## Why Centrium L1?
 
 - **Hybrid Post-Quantum Signatures (`Ed25519 ZIP-215 + ML-DSA-65`):** Every hot transaction and validator vote requires both classical and FIPS 204 ML-DSA-65 signatures bound via Wire v3.1.1 domain-separated prehash (`CENTRIUM-V3.1.1\0`) with `Verify-After-Sign` and small-order key rejection at registration.
@@ -24,9 +44,11 @@
 
 ```mermaid
 flowchart LR
+    Android["Android Keystore + Compose, BLE GATT"] --> RPC
     RPC["centrium-rpc + crx-wallet\n(jsonrpsee HTTP RPC & CLI)"] --> Node["centrium-node\n(Mempool O(1) Dedup, P2P Gossip)"]
     Node --> Consensus["centrium-consensus\n(Simplex BFT, HybridVoteScheme, SLH Checkpoints)"]
     Consensus --> State["centrium-state\n($CRX v3 Engine, Merkle state_root, redb)"]
+    State --> Frontier["centrium-frontier, escrow and edge proofs"]
     State --> Types["centrium-types\n(Wire v3.1.1, commonware-codec)"]
     Types --> Crypto["centrium-crypto\n(Ed25519 + ML-DSA-65, SLH-DSA-192s)"]
 ```
@@ -41,7 +63,10 @@ Spin up 4 live Hybrid PQ validators + the local Web Explorer & Demo Wallet (`htt
 
 Found a consensus divergence, supply-invariant violation, mempool zombie DoS, or crypto edge case? See [`SECURITY.md`](./SECURITY.md) for responsible disclosure and bug-hunting scope.
 
-## Workspace Layout (6 Crates)
+## Workspace Layout (7 Rust crates and an Android app)
+
+- `android/app` contains the Kotlin wallet, GATT client and server, WorkManager, inspector and device tests.
+- `crates/centrium-frontier` computes liability, checks paths and signatures and settles a plan.
 
 - `crates/centrium-crypto`: Wire v3.1.1 prehash, chained `Ed25519 + ML-DSA-65`, `SLH-DSA-SHA2-192s`, KAT vectors.
 - `crates/centrium-types`: Transactions, blocks, headers, accounts, canonical `commonware-codec` serialization.
