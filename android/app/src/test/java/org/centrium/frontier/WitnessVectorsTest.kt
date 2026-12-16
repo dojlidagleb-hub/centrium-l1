@@ -8,6 +8,27 @@ class WitnessVectorsTest {
     private fun sample(name: String) =
         requireNotNull(javaClass.getResourceAsStream("/cfw1/$name")).use(Witness::read)
 
+    @Test fun offlineDemoChecksBothSnapshotsAndRejectsAnAlteredCopy() {
+        val before = ProofDemo.verify(sample("ready.cfw")).snapshot
+        val raw = sample("receipt.cfw")
+        val final = ProofDemo.verify(raw).snapshot
+        final.follows(before)
+        assertEquals(16 * UNIT, before.locked)
+        assertEquals(0, before.paid)
+        assertEquals(11 * UNIT, final.plan.weight(final.paid))
+        assertEquals(5 * UNIT, final.refunded)
+        ProofDemo.detectTamper(raw)
+        assertArrayEquals(sample("receipt.cfw"), raw)
+        assertThrows(IllegalArgumentException::class.java) { ProofDemo.verify(sample("block103.cfw")) }
+    }
+
+    @Test fun baseUnitsUseADecimalPointInEnglish() {
+        assertEquals("0.000000001", 1L.crx())
+        assertEquals("10.125", (10 * UNIT + 125_000_000).crx())
+        assertEquals(1L, "0.000000001".amount())
+        assertEquals(125_000_000L, "0,125".amount())
+    }
+
     @Test fun finalizedProofsShareRustOutcomesWithoutAnyNetwork() {
         val entries = JSONObject(sample("vectors.json").decodeToString())
         for (name in listOf("ready", "receipt", "block101", "block103")) {

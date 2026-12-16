@@ -47,7 +47,7 @@ internal class Policy private constructor(
         fun decode(raw: ByteArray): Policy {
             require(raw.size == 2037)
             val policy = Policy(raw.copyOfRange(1, 33), raw.copyOfRange(35, 1987), raw.copyOfRange(1987, 2035))
-            require(policy.encode().contentEquals(raw)) { "Формат мобильного счёта" }
+            require(policy.encode().contentEquals(raw)) { "Invalid mobile account" }
             return policy
         }
 
@@ -89,12 +89,12 @@ internal fun verifyHybrid(ed: ByteArray, ml: ByteArray, prehash: ByteArray, sig:
     val first = Ed25519Signer()
     first.init(false, Ed25519PublicKeyParameters(ed, 0))
     first.update(prehash, 0, prehash.size)
-    check(first.verifySignature(edSig)) { "Подпись Ed25519" }
+    check(first.verifySignature(edSig)) { "Ed25519 signature failed" }
     val chained = chainedDigest(prehash, edSig)
     val second = MLDSASigner()
     second.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, ml))
     second.update(chained, 0, chained.size)
-    check(second.verifySignature(sig.copyOfRange(64, sig.size))) { "Подпись ML-DSA-65" }
+    check(second.verifySignature(sig.copyOfRange(64, sig.size))) { "ML-DSA-65 signature failed" }
 }
 
 private fun chainedDigest(prehash: ByteArray, edSig: ByteArray) =

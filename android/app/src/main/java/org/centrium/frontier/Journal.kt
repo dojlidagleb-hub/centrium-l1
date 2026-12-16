@@ -21,7 +21,7 @@ internal class Journal(
         private val idPattern = Regex("[0-9a-f]{64}")
     }
 
-    init { check(dir.isDirectory || dir.mkdirs()) { "Нет хранилища" } }
+    init { check(dir.isDirectory || dir.mkdirs()) { "Storage unavailable" } }
 
     fun seal(label: String, raw: ByteArray): ByteArray {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -32,7 +32,7 @@ internal class Journal(
     }
 
     fun unseal(label: String, blob: ByteArray): ByteArray {
-        require(blob.size >= 28) { "Запись обрезана" }
+        require(blob.size >= 28) { "Truncated record" }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob, 0, 12))
         c.updateAAD("centrium/1/$label".ascii())
@@ -52,7 +52,7 @@ internal class Journal(
     fun read(name: String): JSONObject? = synchronized(writer) {
         val path = file(name)
         if (!path.exists()) return@synchronized null
-        require(path.length() in 28L..131072L) { "Повреждён журнал" }
+        require(path.length() in 28L..131072L) { "Damaged journal" }
         val raw = unseal("data/$name", path.readBytes())
         try {
             JSONObject(raw.toString(Charsets.UTF_8))
@@ -99,8 +99,8 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
     val ready: Boolean get() = book.ready && !closed
 
     init {
-        require(plan.id.hex() == id && json.getString("id") == id && plan.chain == chain) { "Подменён план или сеть" }
-        require(height >= 0 && plan.deadline > 0 && closed == (height >= plan.deadline)) { "Высота закрытия" }
+        require(plan.id.hex() == id && json.getString("id") == id && plan.chain == chain) { "Plan or network mismatch" }
+        require(height >= 0 && plan.deadline > 0 && closed == (height >= plan.deadline)) { "Invalid closing height" }
         val r = json.getJSONArray("rows")
         val e = json.getJSONArray("edges")
         require(r.length() == plan.n && e.length() == plan.n)
@@ -113,9 +113,9 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         var heads = 0
         var forkMask = 0
         for ((i, row) in edges.withIndex()) {
-            require(row and plan.nodes[i].outgoing == row) { "Неизвестное ребро в ответе RPC" }
+            require(row and plan.nodes[i].outgoing == row) { "Unknown link in the RPC response" }
             if (row != 0) {
-                require((closed || book.ready) && (i == 0 || heads and bit(i) != 0)) { "Отсоединённая ветвь" }
+                require((closed || book.ready) && (i == 0 || heads and bit(i) != 0)) { "Disconnected branch" }
                 sources = sources or bit(i)
                 heads = heads or row
                 if (Integer.bitCount(row) > 1) forkMask = forkMask or bit(i)
@@ -125,23 +125,23 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         require(paid == if (closed) terminal else terminal and plan.sinks)
         liability = if (closed) null else if (sources == 1) plan.initial else plan.liability(sources)
         val balance = if (liability == null) 0L else liability.total - plan.weight(paid)
-        require(locked == balance && refunded == plan.reserve - locked - plan.weight(paid)) { "Баланс залога" }
+        require(locked == balance && refunded == plan.reserve - locked - plan.weight(paid)) { "Reserve mismatch" }
     }
 
     fun follows(old: Snapshot) {
         require(plan.id.contentEquals(old.plan.id) && height >= old.height && (!old.closed || closed)) {
-            "RPC вернул более ранний снимок"
+            "The RPC returned an older snapshot"
         }
         if (height == old.height || old.closed) {
             require(edges == old.edges && book.rows.map { it != null } == old.book.rows.map { it != null }) {
-                "Изменён финализированный снимок"
+                "The finalized snapshot changed"
             }
         }
         for (i in edges.indices) {
-            require(edges[i] and old.edges[i] == old.edges[i]) { "Откат доказательства" }
+            require(edges[i] and old.edges[i] == old.edges[i]) { "Proof rollback detected" }
             if (closed) continue
             val row = old.book.rows[i] ?: continue
-            require(row.encode(plan, i).contentEquals(book.row(i).encode(plan, i))) { "Замена ключа" }
+            require(row.encode(plan, i).contentEquals(book.row(i).encode(plan, i))) { "Key substitution detected" }
         }
     }
 

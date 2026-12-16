@@ -102,7 +102,7 @@ class JournalAndRadioTest {
             stage, msg -> if (stage == "DISK") stages.add(msg)
         }
         rejected { broken.request(id) }
-        assertTrue(stages.single().startsWith("ОШИБКА"))
+        assertTrue(stages.single().startsWith("ERROR"))
     }
 
     @Test fun concurrentTargetsExactlyOneIrrevocableIntent() {

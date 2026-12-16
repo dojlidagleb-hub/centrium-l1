@@ -2,7 +2,14 @@ package org.centrium.frontier
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -17,7 +24,7 @@ internal fun ProofPage(model: WalletModel, screen: Screen, enabled: Boolean) {
     val view = screen.view
     val fixed = view?.pin
     val result = screen.proof
-    var value by rememberSaveable(fixed) { mutableStateOf(fixed ?: result?.witness?.fingerprint.orEmpty()) }
+    var value by rememberSaveable(fixed) { mutableStateOf(fixed ?: result?.takeUnless { it.sample }?.witness?.fingerprint.orEmpty()) }
     val pin = value.trim().lowercase()
     val valid = pin.matches(Regex("[0-9a-f]{64}"))
     val canPin = view != null && view.ids.isEmpty() && view.pending == null
@@ -29,77 +36,113 @@ internal fun ProofPage(model: WalletModel, screen: Screen, enabled: Boolean) {
         if (it != null) model.saveProof(it)
     }
 
-    Head("Проверка чека")
-    if (result != null && result.witness.fingerprint == pin) {
+    Head(if (result?.sample == true) "Sample receipt" else "Verify a receipt")
+    if (result != null && (result.sample || result.witness.fingerprint == pin)) {
         val w = result.witness
         val s = w.snapshot
         val p = s.plan
         PanelBox {
-            Status("Подписи и состояние проверены")
+            Status(if (result.sample) "TESTNET SAMPLE  ·  VERIFIED" else "Signatures and state verified")
             Text("${p.weight(s.paid).crx()} CRX", style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold, color = Mint)
-            Hint("Выплачено всем получателям к блоку ${s.height}")
-            Metric("Сеть", p.chain.toString())
-            Metric("Голоса Simplex", "${w.signers} из ${w.size}")
-            Metric("Состояние", if (s.closed) "План закрыт" else "План открыт", if (s.closed) Mint else Amber)
-            Metric("Возвращено", "${s.refunded.crx()} CRX")
-            Metric("Остаток залога", "${s.locked.crx()} CRX")
-            val date = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss").withZone(ZoneId.systemDefault())
-            Hint("Время блока · ${date.format(Instant.ofEpochMilli(w.timestamp))}")
-            Hint("Чек подтверждает снимок. Он не доказывает свежесть блока или новую оплату. Сверьте ID плана, адрес и сумму.", Amber)
-            Action("Сохранить .cfw · ${result.bytes.size} Б", enabled) {
+            Hint("Total paid to all recipients by block ${s.height}")
+            SplitBar(s)
+            Metric("Original reserve", "${p.reserve.crx()} CRX")
+            Metric("Network", p.chain.toString())
+            Metric("Simplex votes", "${w.signers} of ${w.size}")
+            Metric("Status", if (s.closed) "Plan closed" else "Plan open", if (s.closed) Mint else Amber)
+            Metric("Refunded", "${s.refunded.crx()} CRX", Sky)
+            Metric("Still locked", "${s.locked.crx()} CRX", Amber)
+            val date = DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss", java.util.Locale.ENGLISH).withZone(ZoneId.systemDefault())
+            Hint("Block time · ${date.format(Instant.ofEpochMilli(w.timestamp))}")
+            if (!result.sample) Hint("This proves a past state. Check the plan ID, recipient and amount. An old receipt can describe an earlier payment.", Amber)
+        }
+        if (result.sample) PanelBox {
+            Text("Try it yourself", style = MaterialTheme.typography.titleMedium)
+            Hint(if (s.closed) "Two people received 7 and 4 CRX. The remaining 5 CRX went back to the sponsor."
+                else "This earlier block shows the same plan before payment. All 16 CRX are still locked.")
+            Action(if (s.closed) "See before payment" else "See settlement", enabled) { model.showSample(!s.closed) }
+            if (result.tamperRejected) {
+                Status("Changed copy rejected", Amber)
+                Hint("One bit changed in the Merkle proof. Its root no longer matched the signed block. The original file is intact.")
+            } else OutlinedButton(onClick = model::tamperSample, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Text("Change one bit & verify")
+            }
+            Hint("These public examples use a built-in test committee. Your wallet settings stay unchanged.")
+        }
+        PanelBox {
+            Action("Save .cfw · ${result.bytes.size} B", enabled) {
                 save.launch("centrium-${p.id.hex().take(12)}-${s.height}.cfw")
             }
             OutlinedButton(onClick = model::clearProof, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                Text("Закрыть результат")
+                Text("Close result")
             }
         }
         PanelBox {
-            Text("Кому начислено", style = MaterialTheme.typography.titleMedium)
-            if (s.paid == 0) Hint("В этом блоке выплат по плану ещё нет.")
+            Text("Recipients", style = MaterialTheme.typography.titleMedium)
+            if (s.paid == 0) Hint("No payouts by this block.")
             for (i in bits(s.paid)) {
                 CopyValue("#$i  ·  ${p.nodes[i].weight.crx()} CRX", p.nodes[i].account.hex())
             }
-            CopyValue("ID плана", p.id.hex())
-            CopyValue("Блок ${s.height}", w.block)
-            CopyValue("Комитет", w.fingerprint)
+            CopyValue("Plan ID", p.id.hex())
+            CopyValue("Block ${s.height}", w.block)
+            CopyValue("Committee", w.fingerprint)
         }
         return
     }
     PanelBox {
-        Status("Без сети и аккаунта", Sky)
-        Text("Проверить файл", style = MaterialTheme.typography.titleLarge)
-        Hint("Получите отпечаток из доверенной копии genesis.json или у оператора своей сети по независимому каналу.")
+        Status("No network or account needed", Sky)
+        Text("Verify a file", style = MaterialTheme.typography.titleLarge)
+        Hint("Get the fingerprint from a trusted genesis.json or confirm it directly with the network operator.")
         if (fixed != null && !canPin) {
-            CopyValue("Закреплённый комитет", fixed)
+            CopyValue("Pinned committee", fixed)
         } else {
-            Field("Отпечаток SHA-256", value, { if (it.length <= 80) value = it }, 3)
-            Hint(if (valid) "64 символа · формат верный" else "Вставьте 64 шестнадцатеричных символа", if (valid) Mint else Muted)
+            Field("SHA-256 fingerprint", value, { if (it.length <= 80) value = it }, 3)
+            Hint(if (valid) "64 characters · valid format" else "Paste all 64 hex characters", if (valid) Mint else Muted)
         }
-        Action("Выбрать файл .cfw", enabled && valid) {
+        Action("Choose a .cfw file", enabled && valid) {
             model.clearProof()
             open.launch(arrayOf("*/*"))
         }
-        Hint("Чек содержит открытые данные плана, подписи валидаторов и путь Merkle. Проверка файла не меняет кошелёк.")
+        Hint("A receipt contains public plan data, validator signatures and a Merkle path. Opening it leaves your wallet unchanged.")
+    }
+    OutlinedButton(onClick = { model.showSample(true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("Verify sample receipt")
     }
     if (view != null) PanelBox {
-        Text("Мои планы", style = MaterialTheme.typography.titleMedium)
+        Text("My plans", style = MaterialTheme.typography.titleMedium)
         if (view.selected.isNotEmpty()) {
-            CopyValue("Выбранный план", view.selected)
-            Action("Получить чек из сети", enabled && valid && (fixed == null || fixed == pin)) {
+            CopyValue("Selected plan", view.selected)
+            Action("Fetch receipt", enabled && valid && (fixed == null || fixed == pin)) {
                 model.fetchProof(view.selected, pin)
             }
         }
         if (canPin) {
-            Hint("Задайте комитет до первого плана. Затем приложение будет проверять каждый полученный план. Баланс и высоту сети по-прежнему сообщает RPC.")
-            Action("Закрепить для кошелька", enabled && valid && pin != fixed) { confirm = true }
+            Hint("Pin the committee before your first plan to require proof on every plan read. The RPC still supplies balances and the current height.")
+            Action("Pin for this wallet", enabled && valid && pin != fixed) { confirm = true }
         } else if (fixed == null) {
-            Hint("В кошельке уже есть планы без закреплённого комитета. Каждый чек можно проверить отдельно.", Amber)
+            Hint("This wallet already has unpinned plans. You can verify individual receipts here.", Amber)
         } else {
-            Status("Для планов нужны подписи")
+            Status("Plan proofs required")
         }
     }
-    if (confirm) Confirm("Закрепить комитет?",
-        "Сверьте весь отпечаток. После появления первого плана изменить его в этом кошельке нельзя.\n\n$pin",
-        "Закрепить", { confirm = false }) { model.setCommittee(pin) }
+    if (confirm) Confirm("Pin this committee?",
+        "Check the entire fingerprint. You cannot change it in this wallet after the first plan.\n\n$pin",
+        "Pin", { confirm = false }) { model.setCommittee(pin) }
+}
+
+@Composable
+private fun SplitBar(s: Snapshot) {
+    val p = s.plan
+    val paid = p.weight(s.paid)
+    Canvas(Modifier.fillMaxWidth().height(9.dp).semantics {
+        contentDescription = "${paid.crx()} paid, ${s.refunded.crx()} refunded, ${s.locked.crx()} locked"
+    }) {
+        var x = 0f
+        for ((amount, color) in listOf(paid to Mint, s.refunded to Sky, s.locked to Amber)) {
+            val w = size.width * (amount.toDouble() / p.reserve).toFloat()
+            if (w > 0) drawRect(color, Offset(x, 0f), Size(w, size.height))
+            x += w
+        }
+    }
 }

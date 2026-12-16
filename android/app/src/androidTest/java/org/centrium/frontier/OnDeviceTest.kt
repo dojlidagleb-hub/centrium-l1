@@ -152,13 +152,13 @@ class OnDeviceTest {
                         if (rx) {
                             val read = events.lastOrNull { it.stage == "READ" && it.detail.startsWith("CFA1") }
                             if (read != null && events.any {
-                                it.seq > read.seq && it.stage == "BLE" && it.detail.startsWith("Разрыв")
+                                it.seq > read.seq && it.stage == "BLE" && it.detail.startsWith("Disconnected")
                             }) {
                                 success = wallet.view().received
                                 if (success) break
                             }
                         } else if (phase == "interrupt") {
-                            if (events.any { it.stage == "ATT" && it.detail.startsWith("Подтверждён кадр") }) {
+                            if (events.any { it.stage == "ATT" && it.detail.startsWith("Frame acknowledged") }) {
                                 radio.stop()
                                 repeat(40) { if (radio.status.value.running) Thread.sleep(25) }
                                 val view = wallet.view()
@@ -166,7 +166,7 @@ class OnDeviceTest {
                                 break
                             }
                         } else if (!status.running && events.any {
-                            it.stage == "BLE" && it.detail.startsWith("Квитанция проверена")
+                            it.stage == "BLE" && it.detail.startsWith("Receipt verified")
                         }) {
                             success = wallet.view().receipt
                             break

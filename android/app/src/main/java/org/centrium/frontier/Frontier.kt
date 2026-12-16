@@ -19,27 +19,27 @@ internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val no
     val sinks: Int
 
     init {
-        require(n in 2..12) { "Ожидается от 2 до 12 счетов" }
+        require(n in 2..12) { "Choose 2 to 12 accounts" }
         var reached = 1
         var leaves = 0
         for ((i, v) in nodes.withIndex()) {
             require(v.account.size == 32 && nodes.take(i).none { it.account.contentEquals(v.account) }) {
-                "Счета должны быть различны"
+                "Each account must be unique"
             }
-            require(reached and bit(i) != 0) { "Нет пути к #$i" }
-            require(if (i == 0) v.weight == 0L else v.weight in 1..MAX_RESERVE) { "Номинал #$i" }
+            require(reached and bit(i) != 0) { "No path to #$i" }
+            require(if (i == 0) v.weight == 0L else v.weight in 1..MAX_RESERVE) { "Invalid amount for #$i" }
             val validMask = bit(n) - bit(i + 1)
-            require(v.outgoing and validMask == v.outgoing) { "Направление из #$i" }
+            require(v.outgoing and validMask == v.outgoing) { "Invalid destination from #$i" }
             if (v.outgoing == 0) leaves = leaves or bit(i)
             if (i > 0) for (j in bits(v.outgoing)) {
-                require(nodes[j].weight <= v.weight) { "Рост номинала #$i → #$j" }
+                require(nodes[j].weight <= v.weight) { "The amount increases from #$i to #$j" }
             }
             reached = reached or v.outgoing
         }
         sinks = leaves
         initial = liability(1)
         reserve = initial.total
-        require(reserve in 1_000_000L..MAX_RESERVE) { "Залог вне 0,001…1000 CRX" }
+        require(reserve in 1_000_000L..MAX_RESERVE) { "Reserve must be 0.001 to 1,000 CRX" }
         id = encode().sha256()
     }
 
@@ -74,7 +74,7 @@ internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val no
     }
 
     fun index(account: ByteArray) = nodes.indexOfFirst { it.account.contentEquals(account) }.also {
-        require(it >= 0) { "Счёт отсутствует в плане" }
+        require(it >= 0) { "This account is outside the plan" }
     }
 
     companion object {
@@ -88,7 +88,7 @@ internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val no
             val n = r.u8()
             require(n in 2..12 && r.remaining() == 42 * n)
             val plan = Plan(chain, nonce, deadline, List(n) { Vertex(r.bytes(32), r.long, r.u16()) })
-            require(plan.reserve == reserve) { "Некорректный залог" }
+            require(plan.reserve == reserve) { "Incorrect reserve" }
             return plan
         }
     }
@@ -108,8 +108,8 @@ internal class Binding private constructor(
     fun encode(plan: Plan, i: Int) = body(plan, i, point, commits) + signature
 
     fun check(plan: Plan, i: Int, j: Int, x: ByteArray) {
-        val hash = requireNotNull(commits[j]) { "Нет ребра #$i → #$j" }
-        require(MessageDigest.isEqual(hash, commitment(plan, i, j, x))) { "Секрет ребра не совпадает" }
+        val hash = requireNotNull(commits[j]) { "No link from #$i to #$j" }
+        require(MessageDigest.isEqual(hash, commitment(plan, i, j, x))) { "The link secret does not match" }
     }
 
     companion object {
@@ -133,9 +133,9 @@ internal class Binding private constructor(
 
         fun decode(plan: Plan, i: Int, raw: ByteArray): Binding {
             val targets = bits(plan.nodes[i].outgoing)
-            require(raw.size == 166 + 32 * targets.size) { "Длина строки #$i" }
+            require(raw.size == 166 + 32 * targets.size) { "Invalid row length for #$i" }
             val r = raw.reader("CFB1")
-            require(r.bytes(32).contentEquals(plan.id) && r.u8() == i) { "Подмена плана или индекса" }
+            require(r.bytes(32).contentEquals(plan.id) && r.u8() == i) { "Plan or index mismatch" }
             val point = r.bytes(65)
             val commits = targets.associateWith { r.bytes(32) }
             val distinct = commits.values.map { it.hex() }.toSet()
@@ -154,14 +154,14 @@ internal class Book(val plan: Plan, encodedRows: List<ByteArray?>) {
 
     init {
         val points = rows.filterNotNull().map { it.point.hex() }
-        require(points.distinct().size == points.size) { "Общий ключ у разных участников" }
+        require(points.distinct().size == points.size) { "Two participants share a key" }
     }
 
-    fun row(i: Int) = requireNotNull(rows.getOrNull(i)) { "Нет строки #$i" }
+    fun row(i: Int) = requireNotNull(rows.getOrNull(i)) { "Missing row #$i" }
 
     fun checkDevice(i: Int, device: Device) {
         val row = row(i)
-        require(device.point.contentEquals(row.point)) { "План привязан к другому ключу" }
+        require(device.point.contentEquals(row.point)) { "This plan is bound to a different key" }
         for (j in row.commits.keys) {
             val x = device.hmac(openingInput(plan, i, j))
             try {
@@ -183,7 +183,7 @@ internal class Route private constructor(val id: ByteArray, val mask: Int, priva
 
     fun verify(book: Book) {
         require(book.ready && book.plan.id.contentEquals(id) && mask and book.plan.all == mask) {
-            "Другой или неполный план"
+            "Incorrect or incomplete plan"
         }
         nodes.zipWithNext().forEachIndexed { k, (i, j) -> book.row(i).check(book.plan, i, j, openings[k]) }
     }
@@ -205,7 +205,7 @@ internal class Route private constructor(val id: ByteArray, val mask: Int, priva
             previous?.verify(book)
             val i = previous?.target ?: 0
             require(target in i + 1 until book.plan.n && target in book.row(i).commits)
-            require(book.row(i).point.contentEquals(device.point)) { "Чужой отправитель" }
+            require(book.row(i).point.contentEquals(device.point)) { "Sender mismatch" }
             val x = device.hmac(openingInput(book.plan, i, target))
             return Route(book.plan.id, (previous?.mask ?: 1) or bit(target), previous?.openings.orEmpty() + x)
                 .also { it.verify(book) }

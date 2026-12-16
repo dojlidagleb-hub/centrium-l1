@@ -194,9 +194,9 @@ def exchange(a, b, plan, args, target, small, duplicate):
         count = (122 + 32 * target + 11) // 12
         require(f"{count}/{count}" in sender, f"Expected {count} ATT frames for the minimum payload budget")
     if duplicate:
-        require("Дубликат CFM1" in receiver, "Receiver did not identify duplicate")
+        require("Duplicate CFM1" in receiver, "Receiver did not identify duplicate")
     if duplicate or args.interrupt:
-        require("Повторяем сохранённые" in sender, "Sender did not recover its exact packet")
+        require("Resending saved" in sender, "Sender did not recover its exact packet")
     check_state(plan, False, args.via)
 
 

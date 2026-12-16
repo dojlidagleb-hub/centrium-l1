@@ -33,7 +33,7 @@ internal object Packets {
         require(request.size == INVOICE)
         val challenge = request.copyOfRange(37, 53)
         val body = invoiceBody(book, target, challenge)
-        require(P256.body(book.row(target).point, request).contentEquals(body)) { "Подмена запроса" }
+        require(P256.body(book.row(target).point, request).contentEquals(body)) { "Request mismatch" }
         return challenge
     }
 
@@ -47,12 +47,12 @@ internal object Packets {
     }
 
     fun verifyPayment(book: Book, target: Int, request: ByteArray, packet: ByteArray): Route {
-        require(packet.size in PAYMENT) { "Длина CFM1" }
+        require(packet.size in PAYMENT) { "Invalid CFM1 length" }
         val expected = verifyInvoice(book, target, request)
         val r = packet.reader("CFM1")
-        require(r.bytes(16).contentEquals(expected)) { "Чужой вызов" }
+        require(r.bytes(16).contentEquals(expected)) { "Challenge mismatch" }
         val route = Route.decode(r.bytes(r.remaining() - 64))
-        require(route.target == target) { "Другой получатель" }
+        require(route.target == target) { "Wrong recipient" }
         route.verify(book)
         P256.body(book.row(route.sender).point, packet)
         return route
@@ -62,11 +62,11 @@ internal object Packets {
 
     fun verifyAck(book: Book, target: Int, packet: ByteArray, ack: ByteArray) {
         require(book.ready && target in 1 until book.plan.n && ack.size == ACK)
-        require(P256.body(book.row(target).point, ack).contentEquals(ackBody(packet))) { "Чужой ACK" }
+        require(P256.body(book.row(target).point, ack).contentEquals(ackBody(packet))) { "ACK mismatch" }
     }
 
     fun capacity(mtu: Int): Int {
-        require(mtu in 23..517) { "ATT MTU вне диапазона" }
+        require(mtu in 23..517) { "ATT MTU out of range" }
         return minOf(mtu - 3, 512) - HEADER
     }
 
@@ -111,14 +111,14 @@ internal class Reassembler {
             val offset = r.u16()
             val total = r.u16()
             val crc = r.int
-            require(total in Packets.PAYMENT && offset + r.remaining() <= total) { "Длина ATT" }
+            require(total in Packets.PAYMENT && offset + r.remaining() <= total) { "Invalid ATT length" }
             if (offset == 0) {
                 reset()
                 bytes = ByteArray(total)
                 expected = crc
             }
-            val packet = requireNotNull(bytes) { "Нет начала ATT" }
-            require(total == packet.size && offset == position && crc == expected) { "Порядок ATT" }
+            val packet = requireNotNull(bytes) { "Missing first ATT frame" }
+            require(total == packet.size && offset == position && crc == expected) { "ATT frames out of order" }
             val n = r.remaining()
             r.get(packet, position, n)
             position += n

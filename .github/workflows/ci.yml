@@ -101,11 +101,11 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
 
-      - name: Kotlin vectors, real four-node mobile flow, lint and debug APKs
+      - name: Verify wallet flows and build both lab and unsigned testnet variants
         working-directory: android
         run: |
           ./gradlew --no-daemon -PcentriumBin="$GITHUB_WORKSPACE/target/debug" \
-            testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+            testDebugUnitTest lintDebug lintRelease assembleDebug assembleDebugAndroidTest assembleRelease
 
       - name: Upload wallet and instrumentation APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -18,7 +18,7 @@ internal val invoiceId: UUID = UUID.fromString("27bdf101-30d3-4f4a-aa84-36ac2cb2
 internal val paymentId: UUID = UUID.fromString("27bdf102-30d3-4f4a-aa84-36ac2cb23b21")
 internal val ackId: UUID = UUID.fromString("27bdf103-30d3-4f4a-aa84-36ac2cb23b21")
 
-internal data class RadioStatus(val running: Boolean = false, val text: String = "Bluetooth в ожидании")
+internal data class RadioStatus(val running: Boolean = false, val text: String = "Bluetooth idle")
 
 /** One serialized actor per foreground wallet. No disk, crypto or RPC on the UI thread. */
 internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
@@ -43,14 +43,14 @@ internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
         handler.post {
             if (current != null) return@post
             try {
-                check(granted(app)) { "Разрешите доступ к устройствам поблизости" }
+                check(granted(app)) { "Allow nearby devices" }
                 val manager = requireNotNull(app.getSystemService(BluetoothManager::class.java))
-                val adapter = requireNotNull(manager.adapter) { "Нет адаптера Bluetooth" }
-                check(adapter.isEnabled) { "Включите Bluetooth" }
+                val adapter = requireNotNull(manager.adapter) { "No Bluetooth adapter" }
+                check(adapter.isEnabled) { "Turn on Bluetooth" }
                 val view = wallet.view()
-                val snap = requireNotNull(view.snapshot) { "Загрузите план" }
+                val snap = requireNotNull(view.snapshot) { "Load a plan" }
                 require(view.selected == id && snap.ready && view.height < snap.plan.deadline - 1) {
-                    "План не активен или не все строки подтверждены"
+                    "Plan inactive or missing participant keys"
                 }
                 val me = snap.plan.index(wallet.identity.policy.account)
                 val to = target ?: me
@@ -58,16 +58,16 @@ internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
                 val exchange = if (target == null) {
                     Receiver(this, adapter, wallet, id, service, manager)
                 } else {
-                    require(to in bits(snap.plan.nodes[me].outgoing)) { "Нет такого ребра" }
-                    require(me == 0 || view.received) { "Сначала получите входящий платёж" }
-                    require(view.sentTo == null || view.sentTo == to) { "Уже выбрано другое назначение" }
+                    require(to in bits(snap.plan.nodes[me].outgoing)) { "Unknown link" }
+                    require(me == 0 || view.received) { "Receive a payment first" }
+                    require(view.sentTo == null || view.sentTo == to) { "You already chose another recipient" }
                     Sender(this, adapter, wallet, id, service, to)
                 }
                 current = exchange
-                show("Подготовка BLE · #$to")
+                show("Preparing BLE · #$to")
                 exchange.begin()
             } catch (e: Exception) {
-                Inspector.error("Запуск BLE", e)
+                Inspector.error("Starting BLE", e)
                 finish(e.display())
             }
         }
@@ -84,17 +84,17 @@ internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
         current = null
         if (previous != null) {
             handler.removeCallbacksAndMessages(previous)
-            try { previous.release() } catch (e: Exception) { Inspector.error("Закрытие BLE", e) }
+            try { previous.release() } catch (e: Exception) { Inspector.error("Closing BLE", e) }
         }
         Inspector.log("BLE", message)
         state.value = RadioStatus(false, message)
         Installation.changes.update { it + 1 }
     }
 
-    fun stop() { handler.post { if (current != null) finish("Сеанс остановлен. Журнал сохранён") } }
+    fun stop() { handler.post { if (current != null) finish("Session stopped. Journal saved") } }
     fun close() {
         handler.post {
-            if (current != null) finish("BLE закрыт")
+            if (current != null) finish("BLE closed")
             thread.quitSafely()
         }
     }
@@ -124,7 +124,7 @@ internal abstract class Exchange(
     protected fun changed(sync: Boolean) {
         Installation.changes.update { it + 1 }
         if (sync) try { SyncWorker.enqueue(radio.app) } catch (e: Exception) {
-            Inspector.error("Очередь WorkManager", e)
+            Inspector.error("WorkManager queue", e)
         }
     }
 }

@@ -22,7 +22,7 @@ internal class Witness private constructor(
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) return out.toByteArray()
-                require(n > 0 && out.size() + n <= MAX_BYTES) { "Размер файла CFW1" }
+                require(n > 0 && out.size() + n <= MAX_BYTES) { "Invalid CFW1 file size" }
                 out.write(buf, 0, n)
             }
         }
@@ -44,14 +44,14 @@ internal class Witness private constructor(
             require(raw.size <= MAX_BYTES)
             val r = raw.reader("CFW1")
             val network = r.long
-            require(network >= 0 && (chain == null || chain == network)) { "Другая сеть" }
+            require(network >= 0 && (chain == null || chain == network)) { "Wrong network" }
             val n = r.u8()
-            require(n in 4..128) { "Размер комитета" }
+            require(n in 4..128) { "Invalid committee size" }
             val keys = List(n) { r.bytes(KEY) }
             val fingerprint = ("CRX-COMMITTEE-1".ascii() + raw.copyOfRange(4, r.position())).sha256()
-            require(MessageDigest.isEqual(fingerprint, pin.unhex(32))) { "Не совпал отпечаток комитета" }
+            require(MessageDigest.isEqual(fingerprint, pin.unhex(32))) { "Committee fingerprint mismatch" }
             require(keys.map { it.copyOf(32).hex() }.distinct().size == n &&
-                keys.map { it.copyOfRange(32, KEY).sha256().hex() }.distinct().size == n) { "Повтор ключа" }
+                keys.map { it.copyOfRange(32, KEY).sha256().hex() }.distinct().size == n) { "Repeated key" }
             val header = r.bytes(144)
             val h = java.nio.ByteBuffer.wrap(header)
             val height = h.long
@@ -62,15 +62,15 @@ internal class Witness private constructor(
             val block = ("CRX-BLK".ascii() + header).sha256()
             val view = r.long
             val parent = r.long
-            require(parent in 0 until view) { "Раунд Simplex" }
+            require(parent in 0 until view) { "Invalid Simplex round" }
             val proposal = u8(0) + uint(view) + uint(parent) + block
             val payload = le32(namespace.size) + namespace + proposal
             val votes = r.u8()
-            require(votes in n - (n - 1) / 3..n) { "Недостаточно голосов" }
+            require(votes in n - (n - 1) / 3..n) { "Not enough votes" }
             var last = -1
             repeat(votes) {
                 val i = r.u8()
-                require(i in last + 1 until n) { "Повтор или порядок голосов" }
+                require(i in last + 1 until n) { "Repeated or out-of-order votes" }
                 last = i
                 val key = keys[i]
                 val pkHash = (u8(1) + key).sha512().copyOf(32)
@@ -87,20 +87,20 @@ internal class Witness private constructor(
             val closed = book.u8().also { require(it in 0..1) } == 1
             val planBytes = book.bytes(book.u16())
             val id = planBytes.sha256()
-            require(expectedId == null || expectedId == id.hex()) { "Квитанция другого плана" }
+            require(expectedId == null || expectedId == id.hex()) { "Receipt for another plan" }
             val key = (if (closed) "cf1/closed/" else "cf1/live/").ascii() + id
             val leaf = ("CRX-STATE-LEAF".ascii() + le32(4) + "meta".ascii() + le32(key.size) +
                 key + le32(value.size) + value).sha256()
             var hash = (u8(0) + leaf).sha256()
             val depth = r.u8()
-            require(depth <= 64 && r.remaining() == depth * 33) { "Длина пути Merkle" }
+            require(depth <= 64 && r.remaining() == depth * 33) { "Invalid Merkle path length" }
             repeat(depth) {
                 val side = r.u8()
                 require(side in 0..1)
                 val sibling = r.bytes(32)
                 hash = (u8(1) + if (side == 1) sibling + hash else hash + sibling).sha256()
             }
-            require(MessageDigest.isEqual(stateRoot, hash)) { "Состояние не входит в блок" }
+            require(MessageDigest.isEqual(stateRoot, hash)) { "State does not match the block" }
 
             // Derive the wallet view exclusively from authenticated CFS1, never RPC JSON fields.
             val plan = Plan.decode(planBytes)

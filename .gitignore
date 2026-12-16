@@ -14,6 +14,10 @@ __pycache__/
 /android/**/build/
 /android/**/.cxx/
 *.jks
+*.dpapi
+*.p12
+*.pfx
+*.idsig
 *.keystore
 *.apk
 *.aab

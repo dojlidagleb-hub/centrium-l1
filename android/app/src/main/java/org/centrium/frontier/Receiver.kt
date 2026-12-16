@@ -36,7 +36,7 @@ internal class Receiver(
 
     override fun begin() {
         request = wallet.slots.request(id)
-        val gatt = requireNotNull(manager.openGattServer(radio.app, callbacks)) { "GATT-сервер недоступен" }
+        val gatt = requireNotNull(manager.openGattServer(radio.app, callbacks)) { "GATT server unavailable" }
         server = gatt
         val api = BluetoothGattService(service, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         for (uuid in listOf(invoiceId, ackId)) {
@@ -45,20 +45,20 @@ internal class Receiver(
         }
         check(api.addCharacteristic(BluetoothGattCharacteristic(paymentId,
             BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE)))
-        check(gatt.addService(api)) { "Не удалось создать сервис GATT" }
-        radio.show("Создаём сервис GATT")
-        post(12_000) { if (advertiser == null) radio.finish("Тайм-аут запуска GATT") }
-        post(120_000) { radio.finish(result("Время приёма истекло")) }
+        check(gatt.addService(api)) { "Could not create GATT service" }
+        radio.show("Creating GATT service")
+        post(12_000) { if (advertiser == null) radio.finish("GATT startup timed out") }
+        post(120_000) { radio.finish(result("Receive window expired")) }
     }
 
     private fun result(otherwise: String) = when {
-        repeated -> "Повтор квитанции · товар повторно не выдавайте"
-        accepted -> "Путь записан · можно повторить ACK"
+        repeated -> "Repeated receipt · do not release goods again"
+        accepted -> "Path saved · ACK can be retried"
         else -> otherwise
     }
 
     private fun advertise() {
-        val adv = requireNotNull(adapter.bluetoothLeAdvertiser) { "Телефон не поддерживает рекламу BLE" }
+        val adv = requireNotNull(adapter.bluetoothLeAdvertiser) { "This phone cannot advertise over BLE" }
         val config = AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW).setConnectable(true).build()
         val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
@@ -69,12 +69,12 @@ internal class Receiver(
 
     private val advertising = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = post {
-            radio.show("Приём открыт на 2 минуты · ожидаем плательщика")
-            Inspector.log("ADV", "UUIDv8 · CFI1 ${request.size} Б · +${elapsed()} мс")
+            radio.show("Listening for a payer for two minutes")
+            Inspector.log("ADV", "UUIDv8 · CFI1 ${request.size} B · +${elapsed()} ms")
         }
 
         override fun onStartFailure(errorCode: Int) = post {
-            radio.finish("Реклама BLE не запущена · код $errorCode")
+            radio.finish("BLE advertising failed · code $errorCode")
         }
     }
 
@@ -93,14 +93,14 @@ internal class Receiver(
                 val device = peer ?: return@post
                 resetPeer()
                 server?.cancelConnection(device)
-                radio.show("Тайм-аут собеседника · ждём повтор")
+                radio.show("Peer timed out · waiting for retry")
             }
         }
     }
 
     private fun respond(device: BluetoothDevice, req: Int, status: Int, offset: Int = 0, bytes: ByteArray? = null) {
         if (server?.sendResponse(device, req, status, offset, bytes) != true) {
-            Inspector.log("ATT", "Ответ потерян · статус $status")
+            Inspector.log("ATT", "Response lost · status $status")
             if (peer == device) resetPeer()
             server?.cancelConnection(device)
         }
@@ -109,7 +109,7 @@ internal class Receiver(
     private val callbacks = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) = post {
             check(status == BluetoothGatt.GATT_SUCCESS && service.uuid == this@Receiver.service) {
-                "Сервис GATT не опубликован · код $status"
+                "GATT service unavailable · code $status"
             }
             advertise()
         }
@@ -118,23 +118,23 @@ internal class Receiver(
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 if (peer != null && peer != device) {
                     server?.cancelConnection(device)
-                    Inspector.log("BLE", "Второе подключение отклонено")
+                    Inspector.log("BLE", "Second connection refused")
                 } else {
                     peer = device
                     touch()
-                    radio.show("Клиент подключён · ATT MTU $mtu")
+                    radio.show("Client connected · ATT MTU $mtu")
                 }
             } else if (peer == device) {
                 resetPeer()
-                Inspector.log("BLE", "Разрыв · статус $status · частичный буфер очищен")
-                radio.show(result("Ожидаем переподключение"))
+                Inspector.log("BLE", "Disconnected · status $status · partial buffer cleared")
+                radio.show(result("Waiting for reconnection"))
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) = post {
             if (peer == device && mtu in 23..517) {
                 this@Receiver.mtu = mtu
-                Inspector.log("MTU", "Сервер $mtu · данные ${Packets.capacity(mtu)} Б")
+                Inspector.log("MTU", "Server MTU $mtu · payload ${Packets.capacity(mtu)} B")
             }
         }
 
@@ -150,7 +150,7 @@ internal class Receiver(
                 touch()
                 val part = Packets.slice(value, mtu, offset)
                 val label = if (characteristic.uuid == ackId) "CFA1" else "CFI1"
-                Inspector.log("READ", "$label · смещение $offset · ${part.size}/${value.size} Б")
+                Inspector.log("READ", "$label · offset $offset · ${part.size}/${value.size} B")
                 respond(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, part)
             }
         }
@@ -167,25 +167,25 @@ internal class Receiver(
                 }
                 touch()
                 ack = null
-                Inspector.log("RX", "Кадр ${frame.size} Б · ATT MTU $mtu · +${elapsed()} мс")
+                Inspector.log("RX", "Frame ${frame.size} B · ATT MTU $mtu · +${elapsed()} ms")
                 try {
                     val packet = reader.push(mtu, frame)
                     if (packet != null) {
-                        Inspector.log("CRC", "CFM1 · ${packet.size} Б · CRC32 совпадает")
+                        Inspector.log("CRC", "CFM1 · ${packet.size} B · CRC32 matched")
                         // Never expose ACK or report the last write as successful before disk commit.
                         val receipt = wallet.slots.accept(id, packet)
                         ack = receipt.ack
                         repeated = receipt.duplicate
                         if (repeated) radio.show(result(""))
-                        else radio.show("Путь сохранён · квитанция доступна · +${elapsed()} мс")
+                        else radio.show("Path saved · receipt ready · +${elapsed()} ms")
                         if (!accepted) changed(sync = true)
                         accepted = true
                     }
                 } catch (e: Exception) {
                     reader.reset()
-                    Inspector.error("Отказ при приёме", e)
+                    Inspector.error("Receive failed", e)
                     respond(device, requestId, BluetoothGatt.GATT_FAILURE)
-                    radio.show("Платёж отклонён · ${e.display()}")
+                    radio.show("Payment rejected · ${e.display()}")
                     return@post
                 }
                 respond(device, requestId, BluetoothGatt.GATT_SUCCESS)

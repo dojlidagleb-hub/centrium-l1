@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -72,7 +73,7 @@ private val theme = darkColorScheme(
 )
 
 private enum class Page(val label: String) {
-    HOME("Кошелёк"), PLAN("Планы"), RADIO("Обмен"), PROOF("Чек"), LOG("Журнал")
+    HOME("Wallet"), PLAN("Plans"), RADIO("Pay"), PROOF("Proof"), LOG("Log")
 }
 
 @Composable
@@ -81,6 +82,9 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
     val radio by model.radio.status.collectAsState()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     val wallet = screen.installation?.wallet
+    BackHandler(enabled = page != Page.HOME) {
+        if (page == Page.PROOF && screen.proof != null) model.clearProof() else page = Page.HOME
+    }
     val exportReg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
         if (it != null) model.export(it, false)
     }
@@ -118,7 +122,7 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
                     }
                     if (wallet != null) {
                         TextButton(onClick = model::sync, enabled = screen.busy == null && !radio.running) {
-                            Text("Сверить с L1")
+                            Text("Sync")
                         }
                     }
                 }
@@ -129,7 +133,7 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(screen.busy ?: screen.notice, Modifier.weight(1f).padding(vertical = 10.dp),
                                 color = if (screen.error) Coral else Light, style = MaterialTheme.typography.bodySmall)
-                            if (screen.busy == null) TextButton(onClick = model::dismiss) { Text("ОК") }
+                            if (screen.busy == null) TextButton(onClick = model::dismiss) { Text("OK") }
                         }
                     }
                 }
@@ -154,12 +158,19 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
             if (page == Page.LOG) {
                 ProtocolInspector(width, screen.busy == null) { exportLog.launch("centrium-inspector.txt") }
             } else key(page) {
-                Column(width.verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 36.dp),
+                val scroll = rememberScrollState()
+                LaunchedEffect(page, screen.proof?.witness?.block) {
+                    if (page == Page.PROOF) scroll.scrollTo(0)
+                }
+                Column(width.verticalScroll(scroll).padding(top = 12.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (page == Page.PROOF) {
                         ProofPage(model, screen, screen.busy == null && !radio.running)
                     } else if (screen.installation == null || screen.view == null) {
-                        if (screen.busy == null) Welcome(model)
+                        if (screen.busy == null) Welcome(model, page.label) {
+                            page = Page.PROOF
+                            model.showSample(true)
+                        }
                     } else {
                         val installation = requireNotNull(screen.installation)
                         val view = requireNotNull(screen.view)
@@ -167,7 +178,7 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
                         if (radio.running && page != Page.RADIO) {
                             PanelBox {
                                 Text(radio.text, color = Mint)
-                                TextButton(onClick = { page = Page.RADIO }) { Text("К сеансу Bluetooth") }
+                                TextButton(onClick = { page = Page.RADIO }) { Text("Back to Bluetooth") }
                             }
                         }
                         when (page) {
@@ -230,8 +241,8 @@ private fun NavGlyph(page: Page, color: Color) {
 }
 
 @Composable
-internal fun PanelBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(18.dp),
+internal fun PanelBox(modifier: Modifier = Modifier, transparent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().background(if (transparent) Color.Transparent else Panel, RoundedCornerShape(22.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
 }
 
@@ -275,7 +286,7 @@ internal fun CopyValue(label: String, data: String) {
         TextButton(onClick = {
             ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, data))
             copied = true
-        }) { Text(if (copied) "Скопировано" else "Копировать") }
+        }) { Text(if (copied) "Copied" else "Copy") }
     }
     SelectionContainer {
         Text(data, color = Sky, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = FontFamily.Monospace)
@@ -293,7 +304,7 @@ internal fun Confirm(title: String, text: String, ok: String, dismiss: () -> Uni
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
         text = { Text(text, Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = { dismiss(); accept() }) { Text(ok) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Назад") } })
+        dismissButton = { TextButton(onClick = dismiss) { Text("Back") } })
 }
 
 @Composable
@@ -301,12 +312,12 @@ private fun ProtocolInspector(modifier: Modifier, enabled: Boolean, export: () -
     val events by Inspector.events.collectAsState()
     Column(modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Head("Protocol Inspector")
-        Hint("${events.size} / 512 событий процесса · время от старта в мс. Содержимое ключей и пакетов исключено.")
+        Hint("${events.size} of 512 events · milliseconds since launch. Key material and packet contents are omitted.")
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = export, enabled = enabled && events.isNotEmpty()) { Text("Экспорт .txt") }
-            TextButton(onClick = Inspector::clear) { Text("Очистить") }
+            OutlinedButton(onClick = export, enabled = enabled && events.isNotEmpty()) { Text("Export .txt") }
+            TextButton(onClick = Inspector::clear) { Text("Clear") }
         }
-        if (events.isEmpty()) Hint("Здесь появятся этапы BLE, операции с ключами и результаты сверки.")
+        if (events.isEmpty()) Hint("Bluetooth events, key operations and sync results will appear here.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(events.asReversed(), key = { it.seq }) { e ->
                 val color = when (e.stage) {
@@ -319,7 +330,7 @@ private fun ProtocolInspector(modifier: Modifier, enabled: Boolean, export: () -
                     Row {
                         Text(e.stage, color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
-                        Text("+${e.millis} мс  ·  #${e.seq}", fontFamily = FontFamily.Monospace,
+                        Text("+${e.millis} ms  ·  #${e.seq}", fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(e.detail, fontSize = 13.sp, lineHeight = 18.sp)

@@ -17,14 +17,14 @@ internal class Identity private constructor(
         fun create(
             disk: Journal, device: Device, tip: Tip, endpoint: String, attested: String?, log: Trace
         ): Identity {
-            require(disk.read("identity") == null && disk.ids().isEmpty()) { "Кошелёк уже существует" }
+            require(disk.read("identity") == null && disk.ids().isEmpty()) { "A wallet already exists" }
             require(tip.fee in 1..UNIT && tip.chain >= 0)
             var sealedHot = byteArrayOf()
             var sealedRecovery = byteArrayOf()
-            val policy = timed(log, "KEY", "Создание Ed25519, ML-DSA-65 и SLH-DSA-SHA2-192s") {
+            val policy = timed(log, "KEY", "Generating Ed25519, ML-DSA-65 and SLH-DSA-SHA2-192s") {
                 Policy.generate({ sealedHot = disk.seal("hot", it) }, { sealedRecovery = disk.seal("slh", it) })
             }
-            val registration = timed(log, "SIGN", "Доказательство владения аккаунтом") {
+            val registration = timed(log, "SIGN", "Account proof of ownership") {
                 Hybrid(policy) { disk.unseal("hot", sealedHot) }.registration(tip.chain)
             }
             disk.update("identity") { json ->
@@ -39,8 +39,8 @@ internal class Identity private constructor(
         }
 
         fun load(disk: Journal, device: Device): Identity {
-            val root = requireNotNull(disk.read("identity")) { "Нет кошелька" }
-            require(root.bin("point").contentEquals(device.point)) { "Ключ устройства изменился" }
+            val root = requireNotNull(disk.read("identity")) { "Wallet not found" }
+            require(root.bin("point").contentEquals(device.point)) { "Device key changed" }
             val policy = Policy.decode(root.bin("public"))
             val chain = root.getLong("chain")
             val registration = root.bin("registration")
@@ -82,15 +82,15 @@ internal class Wallet(
     /** Never silently re-label legacy snapshots as verified. */
     fun pinCommittee(value: String) = synchronized(network) {
         val normalized = value.unhex(32).hex()
-        require(disk.ids().isEmpty() && pending() == null) { "Комитет задаётся до первого плана" }
+        require(disk.ids().isEmpty() && pending() == null) { "Pin the committee before the first plan" }
         disk.update("identity") { it.put("committeePin", normalized) }
         Unit
     }
 
     fun fetchProof(id: String, trusted: String): Pair<ByteArray, Witness> = synchronized(network) {
         val saved = pin()
-        require(saved == null || saved == trusted) { "Другой комитет" }
-        val raw = requireNotNull(rpc().proof(id)) { "Нет доказательства для плана" }
+        require(saved == null || saved == trusted) { "Different committee" }
+        val raw = requireNotNull(rpc().proof(id)) { "No proof available for this plan" }
         val w = Witness.verify(raw, trusted, id, chain)
         val old = requireNotNull(disk.read(id)).snapshot(id, chain)
         w.snapshot.follows(old)
@@ -131,10 +131,10 @@ internal class Wallet(
 
     private fun tip(client: Rpc): Tip {
         val tip = client.tip()
-        require(tip.chain == chain) { "Другая сеть" }
-        require(tip.fee == identity.fee) { "Изменена базовая комиссия" }
+        require(tip.chain == chain) { "Wrong network" }
+        require(tip.fee == identity.fee) { "Base fee changed" }
         disk.update("settings") { s ->
-            require(tip.height >= s.optLong("tip", 0)) { "RPC отстаёт от сохранённой высоты" }
+            require(tip.height >= s.optLong("tip", 0)) { "RPC is behind the saved height" }
             s.put("tip", tip.height)
         }
         return tip
@@ -145,10 +145,10 @@ internal class Wallet(
         disk.update("settings") { s ->
             val old = s.optJSONObject("account")
             if (funds == null) {
-                require(old == null) { "RPC потерял зарегистрированный аккаунт" }
+                require(old == null) { "RPC cannot find the registered account" }
             } else {
                 if (old != null) require(funds.height >= old.getLong("height") && funds.nonce >= old.getLong("nonce"))
-                require(funds.height >= s.optLong("tip", 0)) { "Баланс со старой высоты" }
+                require(funds.height >= s.optLong("tip", 0)) { "Balance from an earlier block" }
                 s.put("tip", funds.height)
                 s.put("account", JSONObject().put("available", funds.available).put("locked", funds.locked)
                     .put("nonce", funds.nonce).put("frozen", funds.frozen).put("height", funds.height))
@@ -158,20 +158,20 @@ internal class Wallet(
     }
 
     private fun spendable(client: Rpc, amount: Long): Funds {
-        val f = requireNotNull(updateFunds(client)) { "Нужна регистрация аккаунта" }
-        require(!f.frozen && f.available >= amount) { "Аккаунт заморожен или не хватает CRX" }
+        val f = requireNotNull(updateFunds(client)) { "Register your account first" }
+        require(!f.frozen && f.available >= amount) { "Account frozen or insufficient CRX" }
         return f
     }
 
     private fun remember(snap: Snapshot) {
         val h = settings().optLong("tip", 0)
-        require(snap.height >= h) { "Снимок плана со старой высоты" }
+        require(snap.height >= h) { "Plan snapshot from an earlier block" }
         slots.cache(snap)
         if (snap.height > h) disk.update("settings") { it.put("tip", snap.height) }
     }
 
     private fun cache(client: Rpc, id: String): Snapshot {
-        val snap = requireNotNull(client.plan(id, chain)) { "План не найден в финализированном блоке" }
+        val snap = requireNotNull(client.plan(id, chain)) { "Plan missing from finalized state" }
         remember(snap)
         return snap
     }
@@ -186,10 +186,10 @@ internal class Wallet(
     }
 
     private fun signAndSend(client: Rpc, tip: Tip, plan: Plan, nonce: Long, fee: Long, op: ByteArray): Boolean {
-        require(pending() == null) { "Сначала синхронизируйте предыдущую транзакцию" }
-        require(plan.deadline - tip.height >= 2) { "Нет времени для включения до H" }
+        require(pending() == null) { "Sync the previous transaction first" }
+        require(plan.deadline - tip.height >= 2) { "Too late to include before closing" }
         val kind = String(op, 0, 4, Charsets.US_ASCII)
-        val signed = timed(log, "SIGN", "$kind · Ed25519 и ML-DSA-65") {
+        val signed = timed(log, "SIGN", "$kind · Ed25519 and ML-DSA-65") {
             identity.hot.transaction(chain, nonce, fee, op)
         }
         val entry = JSONObject().put("plan", plan.id.hex()).put("expires", plan.deadline).put("nonce", nonce)
@@ -213,12 +213,12 @@ internal class Wallet(
                 "CFP1" -> snap.plan.encode().contentEquals(entry.bin("op"))
                 "CFB1" -> snap.book.rows[snap.plan.index(policy.account)] != null
                 "CFR1" -> Route.decode(entry.bin("op")).included(snap.edges)
-                else -> error("Операция в очереди повреждена")
+                else -> error("Corrupt queued transaction")
             }
             if (ok || snap.closed) {
                 if (kind == "CFP1") select(id)
                 clear()
-                log("L1", "$kind · H=${snap.height} · ${if (ok) "подтверждено" else "срок истёк"}")
+                log("L1", "$kind · H=${snap.height} · ${if (ok) "confirmed" else "expired"}")
                 return true
             }
             return false
@@ -230,7 +230,7 @@ internal class Wallet(
             if (h >= entry.getLong("expires") || (f != null && f.nonce > nonce)) {
                 if (observed()) return true
                 clear()
-                log("L1", "Истёк срок или занят nonce · проверяем актуальные пути")
+                log("L1", "Deadline passed or nonce taken · checking current paths")
                 return true
             }
         }
@@ -248,12 +248,12 @@ internal class Wallet(
             Thread.sleep(400)
             if (observed()) return true
         }
-        log("L1", "Подача принята · блок ещё не подтверждён")
+        log("L1", "Submission accepted · awaiting confirmation")
         return false
     }
 
     fun open(vertices: List<Vertex>, lifetime: Long): String = synchronized(network) {
-        require(lifetime in 9L..604800L) { "Срок от 9 до 604800 блоков" }
+        require(lifetime in 9L..604800L) { "Duration must be 9 to 604,800 blocks" }
         val client = rpc()
         val tip = tip(client)
         require(vertices.first().account.contentEquals(policy.account))
@@ -272,9 +272,9 @@ internal class Wallet(
         val snap = cache(client, id)
         val plan = snap.plan
         val me = plan.index(policy.account)
-        require(!snap.closed && snap.book.rows[me] == null) { "Закрыто или уже привязано" }
+        require(!snap.closed && snap.book.rows[me] == null) { "Closed or already bound" }
         val f = spendable(client, tip.fee)
-        val op = timed(log, "BIND", "Обязательства #$me и доказательство P-256") { Binding.create(plan, me, device) }
+        val op = timed(log, "BIND", "Commitments #$me and P-256 proof") { Binding.create(plan, me, device) }
         signAndSend(client, tip, plan, f.nonce, tip.fee, op)
         updateFunds(client)
     }
@@ -292,7 +292,7 @@ internal class Wallet(
             block()
         } catch (e: Exception) {
             if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
-            log("ERROR", "Сверка плана · ${e.javaClass.simpleName}")
+            log("ERROR", "Plan sync · ${e.javaClass.simpleName}")
             if (problem == null) problem = e
             null
         }
@@ -312,11 +312,11 @@ internal class Wallet(
             if (due == null) continue
             val top = tip(client)
             if (top.height + 1 >= snap.plan.deadline) {
-                log("L1", "Путь не успевает до H=${snap.plan.deadline}")
+                log("L1", "Path cannot arrive before block ${snap.plan.deadline}")
                 continue
             }
             val f = spendable(client, top.fee)
-            log("RELAY", "${due.hops} переходов · комиссия ${top.fee} базовых единиц")
+            log("RELAY", "${due.hops} hops · fee ${top.fee} base units")
             if (!signAndSend(client, top, snap.plan, f.nonce, top.fee, due.encode())) return@synchronized true
         }
         updateFunds(client)

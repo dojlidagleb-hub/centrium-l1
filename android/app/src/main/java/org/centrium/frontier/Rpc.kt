@@ -23,7 +23,7 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
     private val url = URI(address.trim()).also { uri ->
         require(uri.host != null && uri.userInfo == null && uri.fragment == null && uri.query == null)
         require(uri.scheme == "https" || (uri.scheme == "http" && uri.host in listOf("127.0.0.1", "localhost"))) {
-            "Для удалённого RPC нужен HTTPS"
+            "Remote RPC requires HTTPS"
         }
     }.toURL()
 
@@ -51,7 +51,7 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    require(body.size() + count <= 2 * 1024 * 1024) { "Слишком большой ответ" }
+                    require(body.size() + count <= 2 * 1024 * 1024) { "Response too large" }
                     body.write(buffer, 0, count)
                 }
             }
@@ -76,7 +76,7 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
         val address = policy.account.hex()
         val v = (call("crx_getAccount", address) ?: return null) as JSONObject
         require(v.getString("account_id") == address && v.getInt("hot_alg_id") == 1 &&
-            v.getString("hot_pk_hash") == policy.hash.hex()) { "Активный ключ аккаунта изменился" }
+            v.getString("hot_pk_hash") == policy.hash.hex()) { "The active account key has changed" }
         return Funds(v.getLong("balance"), v.getLong("locked"), v.getLong("nonce"),
             v.getBoolean("frozen"), v.getLong("chain_height")).also {
             require(it.available >= 0 && it.locked >= 0 && it.nonce >= 0 && it.height >= 0)
@@ -87,7 +87,7 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
         require(id.unhex(32).hex() == id)
         if (pin != null) {
             val raw = proof(id) ?: return null
-            return timed(log, "CFW1", "Проверка плана · ${raw.size} Б") {
+            return timed(log, "CFW1", "Verifying plan · ${raw.size} B") {
                 Witness.verify(raw, pin, id, chain).snapshot
             }
         }
@@ -107,14 +107,14 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
                 Thread.sleep(200L shl attempt)
             }
         }
-        error("Проверка блока недоступна")
+        error("Block verification unavailable")
     }
 
     fun submit(signed: ByteArray): String {
         val expected = ("CRX-TX".ascii() + signed).sha256().hex()
         val reply = call("crx_sendTx", signed.hex()) as JSONObject
-        require(reply.getInt("lane") == 1 && reply.getString("tx_hash") == expected) { "RPC вернул другой хеш" }
-        log("MEMPOOL", "${signed.size} Б · ${expected.take(12)} · ожидаем блок")
+        require(reply.getInt("lane") == 1 && reply.getString("tx_hash") == expected) { "RPC transaction hash mismatch" }
+        log("MEMPOOL", "${signed.size} B · ${expected.take(12)} · awaiting block")
         return expected
     }
 

@@ -29,7 +29,7 @@ internal class Installation(val wallet: Wallet, val hardware: Hardware) {
             val dir = home(context)
             if (!File(dir, "identity.cfj").exists()) {
                 check(!dir.exists() || requireNotNull(dir.list()).none { it.endsWith(".cfj") }) {
-                    "Потеряна запись аккаунта. Файлы сохранены"
+                    "Account record missing. Existing files preserved"
                 }
                 return null
             }
@@ -48,21 +48,21 @@ internal class Installation(val wallet: Wallet, val hardware: Hardware) {
             val challenge = if (localOnly) null else try {
                 rpc.challenge()
             } catch (e: Exception) {
-                Inspector.error("Вызов аттестации", e)
+                Inspector.error("Attestation challenge", e)
                 null
             }
-            val device = timed(Inspector::log, "KEY", "Создание ключей Android") {
+            val device = timed(Inspector::log, "KEY", "Creating Android keys") {
                 AndroidDevice.provision(context, challenge, Inspector::log)
             }
             val proof = challenge?.let {
                 try {
-                    device.attest(rpc, it).also { level -> Inspector.log("ATTEST", "RPC подтвердил $level при создании") }
+                    device.attest(rpc, it).also { level -> Inspector.log("ATTEST", "RPC verified $level at creation") }
                 } catch (e: Exception) {
-                    Inspector.error("Аттестация не подтверждена", e)
+                    Inspector.error("Attestation unconfirmed", e)
                     null
                 }
             }
-            if (proof == null) Inspector.log("ATTEST", "Нет независимого подтверждения")
+            if (proof == null) Inspector.log("ATTEST", "No independent verification")
             Identity.create(device.journal(home(context)), device, tip, address, proof, Inspector::log)
             return requireNotNull(open(context))
         }
@@ -74,14 +74,14 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val wallet = Installation.open(applicationContext)?.wallet ?: return@withContext Result.success()
-            Inspector.log("SYNC", "Сеть доступна · попытка ${runAttemptCount + 1}")
+            Inspector.log("SYNC", "Online · attempt ${runAttemptCount + 1}")
             val again = wallet.sync()
-            Inspector.log("SYNC", if (again) "Ждём блок" else "Сверка завершена")
+            Inspector.log("SYNC", if (again) "Waiting for a block" else "Sync complete")
             if (again) Result.retry() else Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Inspector.error("Фоновая подача", e)
+            Inspector.error("Background submission", e)
             Result.retry()
         } finally {
             Installation.changes.update { it + 1 }
@@ -95,7 +95,7 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS).build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork("frontier-v1-settle", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
-            Inspector.log("SYNC", "Подача поставлена в очередь WorkManager")
+            Inspector.log("SYNC", "Submission queued in WorkManager")
         }
     }
 }

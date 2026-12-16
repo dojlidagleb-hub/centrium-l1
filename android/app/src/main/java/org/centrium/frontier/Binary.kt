@@ -21,8 +21,8 @@ internal fun ByteArray.hex(): String = buildString(size * 2) {
 
 internal fun String.unhex(size: Int? = null): ByteArray {
     val v = trim().removePrefix("0x")
-    require(v.length % 2 == 0 && (size == null || v.length == 2 * size)) { "Длина hex" }
-    require(v.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Символ в hex" }
+    require(v.length % 2 == 0 && (size == null || v.length == 2 * size)) { "Invalid hex length" }
+    require(v.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid hex character" }
     return ByteArray(v.length / 2) { i ->
         (v[i * 2].digitToInt(16) * 16 + v[i * 2 + 1].digitToInt(16)).toByte()
     }
@@ -45,14 +45,14 @@ internal fun be64(n: Long): ByteArray = ByteBuffer.allocate(8).putLong(n).array(
 internal fun le64(n: Long): ByteArray = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(n).array()
 internal fun le32(n: Int): ByteArray = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
 internal fun ByteBuffer.bytes(n: Int): ByteArray {
-    require(n in 0..remaining()) { "Пакет обрезан" }
+    require(n in 0..remaining()) { "Truncated packet" }
     return ByteArray(n).also { get(it) }
 }
 
 internal fun ByteBuffer.u8() = get().toInt() and 255
 internal fun ByteBuffer.u16() = short.toInt() and 65535
 internal fun ByteArray.reader(tag: String): ByteBuffer = ByteBuffer.wrap(this).also {
-    require(it.bytes(4).contentEquals(tag.ascii())) { "Ожидался $tag" }
+    require(it.bytes(4).contentEquals(tag.ascii())) { "Expected $tag" }
 }
 
 /** Android Keystore signs DER, the wire always carries two 32-byte low-S scalars. */
@@ -71,11 +71,11 @@ internal object P256 {
     }
 
     private fun checkPoint(pk: ByteArray) {
-        require(pk.size == 65 && pk[0].toInt() == 4) { "Формат P-256" }
+        require(pk.size == 65 && pk[0].toInt() == 4) { "Invalid P-256 encoding" }
         val x = BigInteger(1, pk.copyOfRange(1, 33))
         val y = BigInteger(1, pk.copyOfRange(33, 65))
         require(x < field && y < field && (x.pow(3) - x * BigInteger.valueOf(3) + b - y.pow(2)).mod(field).signum() == 0) {
-            "Точка вне P-256"
+            "Point is outside P-256"
         }
     }
 
@@ -106,17 +106,17 @@ internal object P256 {
 
     fun verify(pk: ByteArray, body: ByteArray, sig: ByteArray) {
         checkPoint(pk)
-        require(sig.size == 64) { "Длина подписи" }
+        require(sig.size == 64) { "Invalid signature length" }
         val r = BigInteger(1, sig.copyOfRange(0, 32))
         val s = BigInteger(1, sig.copyOfRange(32, 64))
-        require(r.signum() > 0 && r < order && s.signum() > 0 && s <= half) { "Подпись не в форме low-S" }
+        require(r.signum() > 0 && r < order && s.signum() > 0 && s <= half) { "Signature must use low-S" }
         fun int(n: BigInteger) = n.toByteArray().let { byteArrayOf(2, it.size.toByte()) + it }
         val seq = int(r) + int(s)
         val pub = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(prefix + pk))
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(pub)
         verifier.update(body)
-        require(verifier.verify(byteArrayOf(0x30, seq.size.toByte()) + seq)) { "Подпись P-256 отклонена" }
+        require(verifier.verify(byteArrayOf(0x30, seq.size.toByte()) + seq)) { "Invalid P-256 signature" }
     }
 
     fun body(pk: ByteArray, signed: ByteArray): ByteArray {

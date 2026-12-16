@@ -39,27 +39,27 @@ internal object Inspector {
 
 internal fun Throwable.display(): String = when (this) {
     is RpcFailure -> when (code) {
-        -32000 -> "Нода отклонила транзакцию. Проверьте nonce, баланс, срок и уже открытые планы."
-        -32012 -> "Сервер не подтвердил аппаратную аттестацию."
+        -32000 -> "The node rejected this transaction. Check the nonce, funds, deadline and any existing plan."
+        -32012 -> "The server could not verify hardware attestation."
         else -> "$method · RPC $code"
     }
-    is AEADBadTagException -> "Проверка зашифрованного журнала не прошла"
-    is ConnectException, is UnknownHostException, is SocketTimeoutException -> "Проверьте адрес RPC и подключение"
-    is SecurityException -> "Проверьте разрешения Bluetooth и доступ к хранилищу"
-    is NumberFormatException -> "Проверьте число и десятичный разделитель"
-    is IllegalArgumentException, is IllegalStateException -> message?.takeIf { it.any { c -> c in 'А'..'я' } }
-        ?.take(160) ?: "Проверьте введённые данные"
-    else -> "Операция не завершена · ${javaClass.simpleName}"
+    is AEADBadTagException -> "Encrypted journal authentication failed"
+    is ConnectException, is UnknownHostException, is SocketTimeoutException -> "Check the RPC address and network connection"
+    is SecurityException -> "Check Bluetooth and file permissions"
+    is NumberFormatException -> "Check the number and decimal point"
+    is IllegalArgumentException, is IllegalStateException -> message?.takeIf { stackTrace.firstOrNull()?.className?.startsWith("org.centrium.frontier.") == true && it.none(Char::isISOControl) }
+        ?.take(160) ?: "Check the supplied details"
+    else -> "Could not finish · ${javaClass.simpleName}"
 }
 
 internal fun Long.crx(): String {
     require(this >= 0)
     val part = String.format(Locale.ROOT, "%09d", this % UNIT).trimEnd('0')
-    return (this / UNIT).toString() + if (part.isEmpty()) "" else ",$part"
+    return (this / UNIT).toString() + if (part.isEmpty()) "" else ".$part"
 }
 
 internal fun String.amount(): Long {
     val v = trim().replace(',', '.')
-    require(v.matches(Regex("[0-9]{1,4}([.][0-9]{1,9})?"))) { "Номинал с точностью до 9 знаков" }
+    require(v.matches(Regex("[0-9]{1,4}([.][0-9]{1,9})?"))) { "Use up to nine decimal places" }
     return v.toBigDecimal().movePointRight(9).longValueExact()
 }

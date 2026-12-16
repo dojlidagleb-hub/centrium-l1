@@ -71,18 +71,18 @@ internal class AndroidDevice private constructor(
                 KeyProperties.SECURITY_LEVEL_STRONGBOX -> "StrongBox"
                 KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
                 KeyProperties.SECURITY_LEVEL_SOFTWARE -> "Software"
-                else -> "Неизвестно"
+                else -> "Unknown"
             }
-        } catch (_: Exception) { "Неизвестно" }
+        } catch (_: Exception) { "Unknown" }
 
         private fun store() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
         fun load(namespace: String = PREFIX): AndroidDevice {
             val (ecAlias, macAlias, aesAlias) = aliases(namespace)
             val ks = store()
-            val signing = requireNotNull(ks.getKey(ecAlias, null) as? PrivateKey) { "Нет ключа подписи" }
-            val mac = requireNotNull(ks.getKey(macAlias, null) as? SecretKey) { "Нет HMAC" }
-            val aes = requireNotNull(ks.getKey(aesAlias, null) as? SecretKey) { "Нет AES" }
+            val signing = requireNotNull(ks.getKey(ecAlias, null) as? PrivateKey) { "No signing key" }
+            val mac = requireNotNull(ks.getKey(macAlias, null) as? SecretKey) { "HMAC key missing" }
+            val aes = requireNotNull(ks.getKey(aesAlias, null) as? SecretKey) { "AES key missing" }
             val chain = requireNotNull(ks.getCertificateChain(ecAlias))
             return AndroidDevice(signing, mac, aes, chain.map { it.encoded }, P256.point(chain.first().publicKey.encoded))
         }
@@ -100,7 +100,7 @@ internal class AndroidDevice private constructor(
                         issue(true)
                         return
                     } catch (e: Exception) {
-                        log("KEY", "$type · StrongBox недоступен · ${e.javaClass.simpleName}")
+                        log("KEY", "$type · StrongBox unavailable · ${e.javaClass.simpleName}")
                         if (ks.containsAlias(alias)) return
                     }
                 }
@@ -120,7 +120,7 @@ internal class AndroidDevice private constructor(
                 create(ecAlias, "P-256") { ec(it, challenge) }
             } catch (e: Exception) {
                 if (challenge == null) throw e
-                log("KEY", "Создание с аттестацией недоступно · ${e.javaClass.simpleName}")
+                log("KEY", "Key attestation unavailable · ${e.javaClass.simpleName}")
                 create(ecAlias, "P-256") { ec(it, null) }
             }
             create(macAlias, "HMAC") { sb ->
