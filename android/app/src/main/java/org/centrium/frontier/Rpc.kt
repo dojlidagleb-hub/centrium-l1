@@ -16,8 +16,8 @@ internal class RpcFailure(val method: String, val code: Int) :
 internal data class Tip(val chain: Long, val height: Long, val fee: Long)
 internal data class Funds(val available: Long, val locked: Long, val nonce: Long, val frozen: Boolean, val height: Long)
 
-/** User-selected, trusted finalized-state endpoint. This is not a light client. */
-internal class Rpc(address: String, private val log: Trace) {
+/** Tips and accounts remain trusted reads. Pinned plan reads require a CFW1 proof. */
+internal class Rpc(address: String, private val log: Trace, private val pin: String? = null) {
     companion object { private val serial = AtomicLong(0) }
 
     private val url = URI(address.trim()).also { uri ->
@@ -85,8 +85,29 @@ internal class Rpc(address: String, private val log: Trace) {
 
     fun plan(id: String, chain: Long): Snapshot? {
         require(id.unhex(32).hex() == id)
+        if (pin != null) {
+            val raw = proof(id) ?: return null
+            return timed(log, "CFW1", "Проверка плана · ${raw.size} Б") {
+                Witness.verify(raw, pin, id, chain).snapshot
+            }
+        }
         val v = (call("crx_getFrontier", id) ?: return null) as JSONObject
         return Snapshot(v, id, chain)
+    }
+
+    fun proof(id: String): ByteArray? {
+        require(id.unhex(32).hex() == id)
+        repeat(4) { attempt ->
+            try {
+                val hex = (call("crx_getFrontierProof", id) ?: return null) as String
+                require(hex.length <= 2 * Witness.MAX_BYTES)
+                return hex.unhex()
+            } catch (e: RpcFailure) {
+                if (e.code != -32002 || attempt == 3) throw e
+                Thread.sleep(200L shl attempt)
+            }
+        }
+        error("Проверка блока недоступна")
     }
 
     fun submit(signed: ByteArray): String {

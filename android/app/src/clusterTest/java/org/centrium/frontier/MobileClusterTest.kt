@@ -44,8 +44,8 @@ class MobileClusterTest {
     fun fourJcaWalletsOfflineForkAndRealSimplexSettlement() {
         val root = folder.root
         val nodes = mutableListOf<Process>()
-        command("centrium-node", "init-testnet", "--out", root.path, "--base-port", base.toString(),
-            "--chain-id", "17", "--block-interval-ms", "500")
+        command("centrium-node", "init-testnet", "--fresh-validators", "--out", root.path, "--base-port", base.toString(),
+            "--chain-id", "17", "--block-interval-ms", "350")
         try {
             for (i in clients.indices) {
                 nodes += process("centrium-node", "run", "--config", File(root, "node$i.json").path)
@@ -55,6 +55,10 @@ class MobileClusterTest {
                 check(nodes.all { it.isAlive })
                 clients.all { try { it.tip().height >= 2 } catch (_: java.io.IOException) { false } }
             }
+            val pin = (0..3).map { i ->
+                val row = File(root, "node$i.log").readLines().first { it.startsWith("FRONTIER_COMMITTEE ") }
+                row.substringAfter("pin=").trim().unhex(32).hex()
+            }.distinct().single()
             val cli = "crx-wallet"
             val faucet = File(root, "faucet.json").path
             command(cli, "keygen", "--out", faucet, "--seed", "1")
@@ -81,13 +85,20 @@ class MobileClusterTest {
                 Vertex(a, listOf(0L, 9L, 7L, 4L)[i] * UNIT, listOf(6, 8, 8, 0)[i])
             }
             val wallets = List(4) { load(it) }
-            val id = wallets[0].open(vertices, 52)
+            wallets.forEach { it.pinCommittee(pin) }
+            assertEquals(pin, load(0).view().pin)
+            val id = wallets[0].open(vertices, 130)
             for (w in wallets) {
                 w.importPlan(id)
                 w.bind(id)
             }
             val snapshots = wallets.map { it.importPlan(id) }
             assertTrue(snapshots.all { it.ready && it.locked == 16 * UNIT })
+            assertThrows(IllegalArgumentException::class.java) { wallets[0].pinCommittee(randomBytes(32).hex()) }
+            val (activeBytes, active) = load(1).fetchProof(id, pin)
+            assertTrue(active.snapshot.ready)
+            assertEquals(16 * UNIT, active.snapshot.locked)
+            assertThrows(IllegalArgumentException::class.java) { Witness.verify(activeBytes, pin, id, 99) }
             val plan = snapshots.first().plan
             val book = snapshots.first().book
             val height = plan.deadline
@@ -130,7 +141,7 @@ class MobileClusterTest {
             assertEquals(8, fork.paid)
             // Subsequent relays see already-finalized edges and should not spend a duplicate fee.
             wallets.forEach { assertFalse(it.sync()) }
-            await(60) { clients.all { it.tip().height >= height } }
+            await(110) { clients.all { it.tip().height >= height } }
             val roots = clients.map { it.block(height) }.distinct()
             assertEquals(1, roots.size)
             for (client in clients) {
@@ -141,6 +152,14 @@ class MobileClusterTest {
                 assertEquals(0, receipt.locked)
                 assertEquals(1, receipt.forks)
             }
+            val (raw, final) = load(3).fetchProof(id, pin)
+            assertTrue(final.snapshot.closed)
+            assertEquals(12, final.snapshot.paid)
+            assertEquals(5 * UNIT, final.snapshot.refunded)
+            assertEquals(4, final.size)
+            assertTrue(final.signers >= 3)
+            assertEquals(final.block, clients[0].block(final.snapshot.height).first)
+            assertThrows(IllegalArgumentException::class.java) { active.snapshot.follows(final.snapshot) }
             val balances = wallets.map {
                 assertFalse(it.sync())
                 val view = it.view()
@@ -150,6 +169,43 @@ class MobileClusterTest {
                 funds.available
             }
             assertEquals(listOf(89 * UNIT - 6000, 100 * UNIT - 1000, 107 * UNIT - 2000, 104 * UNIT - 2000), balances)
+            // Verify a portable file after every network process exits.
+            nodes.forEach { it.destroy() }
+            nodes.forEach { if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly().waitFor() }
+            assertTrue(nodes.none { it.isAlive })
+            val file = File(root, "receipt.cfw").apply { writeBytes(raw) }
+            val portable = file.inputStream().use(Witness::read)
+            val micros = List(21) {
+                val t = System.nanoTime()
+                val independent = Witness.verify(portable, pin)
+                assertEquals(11 * UNIT, independent.snapshot.plan.weight(independent.snapshot.paid))
+                (System.nanoTime() - t) / 1000
+            }.sorted()
+            val votes = 13 + 4 * 1984 + 144 + 16
+            val data = votes + 1 + 3374 * final.signers + 2
+            val rejected = mutableListOf<ByteArray>()
+            for (offset in listOf(0, 11, 12, 13, 45, votes-160, votes-112, votes-1, votes+2, votes+66,
+                data+11, data+29, data+100, raw.lastIndex)) {
+                rejected += raw.clone().apply { this[offset] = (this[offset].toInt() xor 1).toByte() }
+            }
+            rejected += raw.clone().apply { this[votes] = 2 }
+            rejected += raw.clone().apply { this[votes + 1 + 3374] = this[votes + 1] }
+            rejected += raw.copyOf(raw.size-1)
+            rejected += raw + u8(0)
+            for (bad in rejected) assertThrows(RuntimeException::class.java) { Witness.verify(bad, pin) }
+            assertThrows(IllegalArgumentException::class.java) { Witness.verify(raw, randomBytes(32).hex()) }
+            assertThrows(IllegalArgumentException::class.java) { Witness.verify(raw, pin, randomBytes(32).hex()) }
+            assertThrows(IllegalArgumentException::class.java) {
+                Witness.read(ByteArray(Witness.MAX_BYTES+1).inputStream())
+            }
+            System.getenv("CENTRIUM_PROOF_SAMPLE")?.let { path ->
+                val dir = File(path).apply { mkdirs() }
+                File(root, "genesis.json").copyTo(File(dir, "genesis.json"), overwrite = true)
+                File(dir, "receipt.cfw").writeBytes(raw)
+                File(dir, "ready.cfw").writeBytes(activeBytes)
+                File(dir, "committee.txt").writeText(pin + "\n")
+            }
+            println("CFW1 active=${activeBytes.size} closed=${raw.size} height=${final.snapshot.height} votes=${final.signers}/4 rejected=${rejected.size + 3} us=$micros block=${final.block} pin=$pin")
             println("MOBILE_CLUSTER height=$height block=${roots.single().first} state=${roots.single().second} balances=$balances")
         } finally {
             nodes.forEach { it.destroy() }

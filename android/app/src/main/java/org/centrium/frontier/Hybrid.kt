@@ -40,17 +40,7 @@ internal class Policy private constructor(
     }
 
     fun verify(prehash: ByteArray, sig: ByteArray) {
-        require(prehash.size == 64 && sig.size == 3373)
-        val edSig = sig.copyOf(64)
-        val first = Ed25519Signer()
-        first.init(false, Ed25519PublicKeyParameters(ed, 0))
-        first.update(prehash, 0, prehash.size)
-        check(first.verifySignature(edSig)) { "Подпись Ed25519" }
-        val chained = chainedDigest(prehash, edSig)
-        val second = MLDSASigner()
-        second.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, ml))
-        second.update(chained, 0, chained.size)
-        check(second.verifySignature(sig.copyOfRange(64, sig.size))) { "Подпись ML-DSA-65" }
+        verifyHybrid(ed, ml, prehash, sig)
     }
 
     companion object {
@@ -90,6 +80,21 @@ internal class Policy private constructor(
             }
         }
     }
+}
+
+internal fun verifyHybrid(ed: ByteArray, ml: ByteArray, prehash: ByteArray, sig: ByteArray) {
+    require(ed.size == 32 && ml.size == 1952)
+    require(prehash.size == 64 && sig.size == 3373)
+    val edSig = sig.copyOf(64)
+    val first = Ed25519Signer()
+    first.init(false, Ed25519PublicKeyParameters(ed, 0))
+    first.update(prehash, 0, prehash.size)
+    check(first.verifySignature(edSig)) { "Подпись Ed25519" }
+    val chained = chainedDigest(prehash, edSig)
+    val second = MLDSASigner()
+    second.init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, ml))
+    second.update(chained, 0, chained.size)
+    check(second.verifySignature(sig.copyOfRange(64, sig.size))) { "Подпись ML-DSA-65" }
 }
 
 private fun chainedDigest(prehash: ByteArray, edSig: ByteArray) =

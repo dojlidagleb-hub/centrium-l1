@@ -59,7 +59,7 @@ internal class Identity private constructor(
 internal data class WalletView(
     val endpoint: String, val funds: Funds?, val height: Long, val selected: String,
     val ids: List<String>, val snapshot: Snapshot?, val received: Boolean,
-    val sentTo: Int?, val receipt: Boolean, val pending: String?, val lastSeen: Long?
+    val sentTo: Int?, val receipt: Boolean, val pending: String?, val lastSeen: Long?, val pin: String?
 )
 
 /** Shared by the UI and WorkManager. A single persistent outbox serializes account nonces. */
@@ -76,7 +76,26 @@ internal class Wallet(
     val slots = Slots(disk, device, policy.account, chain, log)
 
     private fun settings() = disk.read("settings") ?: JSONObject()
-    private fun rpc() = Rpc(settings().optString("endpoint", identity.endpoint), log)
+    private fun pin(): String? = requireNotNull(disk.read("identity")).optString("committeePin").ifEmpty { null }
+    private fun rpc() = Rpc(settings().optString("endpoint", identity.endpoint), log, pin())
+
+    /** Never silently re-label legacy snapshots as verified. */
+    fun pinCommittee(value: String) = synchronized(network) {
+        val normalized = value.unhex(32).hex()
+        require(disk.ids().isEmpty() && pending() == null) { "Комитет задаётся до первого плана" }
+        disk.update("identity") { it.put("committeePin", normalized) }
+        Unit
+    }
+
+    fun fetchProof(id: String, trusted: String): Pair<ByteArray, Witness> = synchronized(network) {
+        val saved = pin()
+        require(saved == null || saved == trusted) { "Другой комитет" }
+        val raw = requireNotNull(rpc().proof(id)) { "Нет доказательства для плана" }
+        val w = Witness.verify(raw, trusted, id, chain)
+        val old = requireNotNull(disk.read(id)).snapshot(id, chain)
+        w.snapshot.follows(old)
+        raw to w
+    }
     private fun pending() = settings().optJSONObject("pending")
 
     fun view(): WalletView {
@@ -94,7 +113,7 @@ internal class Wallet(
             snapshot, rec?.has("in") == true,
             if (rec?.has("out") == true) rec.getInt("to") else null,
             rec?.has("receipt") == true, s.optJSONObject("pending")?.getString("kind"),
-            rec?.optLong("observed")
+            rec?.optLong("observed"), pin()
         )
     }
 
