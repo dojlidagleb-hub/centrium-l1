@@ -49,7 +49,7 @@ internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
                 check(adapter.isEnabled) { "Включите Bluetooth" }
                 val view = wallet.view()
                 val snap = requireNotNull(view.snapshot) { "Загрузите план" }
-                require(view.selected == id && snap.ready && view.height < snap.plan.deadline) {
+                require(view.selected == id && snap.ready && view.height < snap.plan.deadline - 1) {
                     "План не активен или не все строки подтверждены"
                 }
                 val me = snap.plan.index(wallet.identity.policy.account)

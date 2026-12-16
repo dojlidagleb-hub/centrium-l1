@@ -111,7 +111,11 @@ class OnDeviceTest {
         when (phase) {
             "open" -> {
                 val dest = requireNotNull(args.getString("recipient")).unhex(32)
-                val vertices = listOf(Vertex(wallet.identity.policy.account, 0, 2), Vertex(dest, UNIT, 0))
+                val sponsor = Vertex(wallet.identity.policy.account, 0, 2)
+                val middle = args.getString("middle")?.unhex(32)
+                val vertices = if (middle != null) {
+                    listOf(sponsor, Vertex(middle, 9 * UNIT, 4), Vertex(dest, 4 * UNIT, 0))
+                } else listOf(sponsor, Vertex(dest, UNIT, 0))
                 report("plan", wallet.open(vertices, 7200))
             }
             "bind" -> {
@@ -127,7 +131,8 @@ class OnDeviceTest {
                 if (strict) check(network.activeNetwork == null) { "Android still has an active network" }
                 val radio = Radio(app, requestLargerMtu = args.getString("small") != "true")
                 try {
-                    radio.start(wallet, id, if (rx) null else 1)
+                    val target = args.getString("target")?.toInt() ?: 1
+                    radio.start(wallet, id, if (rx) null else target)
                     val until = System.nanoTime() + 100_000_000_000L
                     var started = false
                     var success = false
@@ -153,7 +158,7 @@ class OnDeviceTest {
                                 radio.stop()
                                 repeat(40) { if (radio.status.value.running) Thread.sleep(25) }
                                 val view = wallet.view()
-                                success = !radio.status.value.running && view.sentTo == 1 && !view.receipt
+                                success = !radio.status.value.running && view.sentTo == target && !view.receipt
                                 break
                             }
                         } else if (!status.running && events.any {
@@ -176,7 +181,7 @@ class OnDeviceTest {
                 check(!wallet.sync())
                 val view = wallet.view()
                 val snap = requireNotNull(view.snapshot)
-                require(snap.plan.id.hex() == id && snap.paid == 2 && snap.locked == 0L)
+                require(snap.plan.id.hex() == id && snap.paid == bit(snap.plan.n - 1) && snap.locked == 0L)
                 report("paid", "mask=${snap.paid} locked=${snap.locked} balance=${view.funds?.available}")
             }
             else -> error("Invalid phase")

@@ -150,7 +150,7 @@ internal fun Plans(view: WalletView, identity: Identity, enabled: Boolean, model
         } else {
             val me = snap.plan.index(identity.policy.account)
             PlanSummary(view, snap, me)
-            if (snap.ready) Action("Перейти к обмену", enabled, exchange)
+            if (snap.ready) Action(if (snap.locked == 0L) "Платёж и квитанция" else "Перейти к обмену", enabled, exchange)
             if (!snap.closed && snap.book.rows[me] == null) {
                 Action("Привязать мой ключ · #$me", enabled && view.funds != null && view.pending == null) { bind = true }
             }
@@ -181,11 +181,13 @@ private fun PlanSummary(view: WalletView, s: Snapshot, me: Int) {
     PanelBox {
         Status(when {
             s.closed -> "План закрыт"
+            s.locked == 0L -> "Залог распределён"
+            view.height >= plan.deadline - 1 -> "Срок подачи истёк · сверьте план"
             s.ready -> "Готов к обмену"
             else -> "Привязки  $confirmed / ${plan.n}"
         }, if (s.ready) Mint else Amber)
         Text(role, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Metric("Последняя высота", s.height.toString())
+        Metric("Высота снимка", s.height.toString())
         Metric("Закрытие H", plan.deadline.toString(), Amber)
         Metric("Начальный залог", "${plan.reserve.crx()} CRX")
         Metric("Остаток залога", "${s.locked.crx()} CRX")
@@ -305,7 +307,7 @@ internal fun ExchangePage(
     }
     var ask by remember { mutableStateOf(false) }
     val knownHeight = maxOf(view.height, s.height)
-    val valid = s.ready && knownHeight + 1 < s.plan.deadline
+    val valid = s.ready && knownHeight < s.plan.deadline - 1
     val isPaid = s.paid and bit(me) != 0
     val included = s.terminal and bit(me) != 0
     val stage = when {
@@ -325,7 +327,12 @@ internal fun ExchangePage(
         if (status.running) Action("Остановить сеанс", true, stop)
         Metric("Известная высота", "$knownHeight")
         Metric("Включить до блока", "${s.plan.deadline}", Amber)
-        Hint("В офлайне текущая высота неизвестна. ACK подтверждает запись на устройстве. Для выплаты путь должен попасть в блок до срока.", Amber)
+        when {
+            isPaid -> Hint("Ваши ${node.weight.crx()} CRX начислены. Повтор квитанции не создаёт второй платёж.", Mint)
+            s.closed -> Hint("Приём и подача путей завершены.")
+            s.locked == 0L -> Hint("Средства распределены. Проверьте результат в разделе «Планы».")
+            else -> Hint("В офлайне текущая высота неизвестна. ACK подтверждает запись на устройстве. Для выплаты путь должен попасть в блок до срока.", Amber)
+        }
     }
     if (!valid) {
         Action("Проверить план", enabled, plans)
@@ -333,7 +340,8 @@ internal fun ExchangePage(
     }
     if (me != 0) {
         PanelBox {
-            Text("Получить ${node.weight.crx()} CRX", style = MaterialTheme.typography.titleMedium)
+            Text(if (view.received) "Квитанция на ${node.weight.crx()} CRX" else "Получить ${node.weight.crx()} CRX",
+                style = MaterialTheme.typography.titleMedium)
             if (view.received) Hint("Повтор доступен только для того же платежа. Второй раз товар не выдавайте.", Amber)
             else Hint("Одна входящая позиция. Не закрывайте приложение до получения пути.")
             Action(if (view.received) "Повторить квитанцию" else "Включить приём",
@@ -370,5 +378,5 @@ internal fun ExchangePage(
             }
         }
     }
-    Hint("При подключении к сети кошелёк попытается подать путь. За включение каждой собственной подачи взимается ${identity.fee.crx()} CRX. При коротком сроке используйте «Сверить с L1» вручную.")
+    if (s.locked > 0) Hint("При подключении к сети кошелёк попытается подать путь. За включение каждой собственной подачи взимается ${identity.fee.crx()} CRX. При коротком сроке используйте «Сверить с L1» вручную.")
 }

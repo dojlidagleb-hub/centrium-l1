@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real Android GATT and a disposable four-validator testnet.
 
-Requires two dedicated, explicitly selected test devices. No clearing of application data,
+Requires two or three dedicated, explicitly selected test devices. No clearing of application data,
 no adb root, no private-key export. Only --isolate-avds touches Android network settings.
 """
 import argparse
@@ -154,17 +154,21 @@ class Device:
         return address
 
 
-def check_state(plan, paid):
+def check_state(plan, paid, via):
     book = rpc("crx_getFrontier", plan)
     require(book and book["id"] == plan and book["ready"] and not book["closed"], "Inactive plan")
-    expected = ([2, 0], 2, 0) if paid else ([0, 0], 0, UNIT)
+    if via:
+        expected = ([2, 4, 0], 4, 0) if paid else ([0, 0, 0], 0, 9 * UNIT)
+    else:
+        expected = ([2, 0], 2, 0) if paid else ([0, 0], 0, UNIT)
     require((book["edges"], book["paid_mask"], book["locked"]) == expected
-            and book["refunded"] == 0 and book["fork_mask"] == 0, "Unexpected settlement")
-    print(f"H={book['height']} paid_mask={book['paid_mask']} locked={book['locked']}", flush=True)
+            and book["refunded"] == (5 * UNIT if via and paid else 0) and book["fork_mask"] == 0, "Unexpected settlement")
+    print(f"H={book['height']} paid_mask={book['paid_mask']} locked={book['locked']} refunded={book['refunded']}", flush=True)
 
 
-def exchange(a, b, plan, args, small, duplicate):
-    options = dict(id=plan, small=str(small).lower(), offline=str(args.isolate_avds or args.assert_offline).lower())
+def exchange(a, b, plan, args, target, small, duplicate):
+    options = dict(id=plan, target=str(target), small=str(small).lower(),
+                   offline=str(args.isolate_avds or args.assert_offline).lower())
     ready = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         rx = pool.submit(b.phase, "receive", ready=ready, **options)
@@ -181,17 +185,19 @@ def exchange(a, b, plan, args, small, duplicate):
     require("phase=send success=true" in sender and "phase=receive success=true" in receiver,
             "Incomplete GATT exchange")
     if small:
-        require("13/13" in sender, "Expected 13 ATT frames for the minimum payload budget")
+        count = (122 + 32 * target + 11) // 12
+        require(f"{count}/{count}" in sender, f"Expected {count} ATT frames for the minimum payload budget")
     if duplicate:
         require("Дубликат CFM1" in receiver, "Receiver did not identify duplicate")
     if duplicate or args.interrupt:
         require("Повторяем сохранённые" in sender, "Sender did not recover its exact packet")
-    check_state(plan, False)
+    check_state(plan, False, args.via)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sender", required=True, help="first dedicated adb serial")
+    parser.add_argument("--via", help="optional third dedicated adb serial for a 9 to 4 CRX path")
     parser.add_argument("--receiver", required=True, help="second dedicated adb serial")
     parser.add_argument("--install", type=Path, help="install both APKs from this folder on empty devices")
     parser.add_argument("--plan", help="resume a ready, unpaid pair-lab plan after a failed radio run")
@@ -201,7 +207,8 @@ def main():
     parser.add_argument("--repeat", action="store_true", help="do a second, duplicate exchange at negotiated MTU")
     parser.add_argument("--auto", action="store_true", help="require WorkManager settlement before manual sync")
     args = parser.parse_args()
-    require(args.sender != args.receiver, "Two different devices are required")
+    serials = [args.sender] + ([args.via] if args.via else []) + [args.receiver]
+    require(len(set(serials)) == len(serials), "All devices must be distinct")
     if args.plan:
         require(HEX32.fullmatch(args.plan) and not args.install, "Use --plan alone on existing lab installs")
     if args.auto:
@@ -209,7 +216,8 @@ def main():
     if args.install:
         for name in ("debug", "androidTest"):
             require((args.install / f"Centrium-Frontier-{name}.apk").is_file(), f"Missing {name} APK")
-    a, b = devices = [Device(args.sender), Device(args.receiver)]
+    devices = [Device(s) for s in serials]
+    a, b = devices[0], devices[-1]
     cluster = rpc("crx_getFinality")
     require(cluster["chain_id"] == 1 and cluster["finalized_height"] >= 2, "Local devnet not ready")
     for d in devices:
@@ -222,8 +230,9 @@ def main():
         plan = args.plan
         if not plan:
             a.create()
+            extra = dict(middle=devices[1].create()) if args.via else {}
             dest = b.create()
-            plan = read_value(a.phase("open", recipient=dest), "plan")
+            plan = read_value(a.phase("open", recipient=dest, **extra), "plan")
             for d in devices:
                 d.phase("bind", id=plan)
         for d in devices:
@@ -231,30 +240,39 @@ def main():
             d.disconnect()
             if args.isolate_avds:
                 d.isolate()
-        print(f"RPC reverse removed on both devices · plan={plan}", flush=True)
-        check_state(plan, False)
-        exchange(a, b, plan, args, small=args.interrupt, duplicate=False)
-        if args.repeat:
-            exchange(a, b, plan, args, small=False, duplicate=True)
+        print(f"RPC reverse removed on all devices · plan={plan}", flush=True)
+        check_state(plan, False, args.via)
+        for target, (src, dst) in enumerate(zip(devices, devices[1:]), start=1):
+            exchange(src, dst, plan, args, target, small=args.interrupt, duplicate=False)
+            if args.repeat:
+                exchange(src, dst, plan, args, target, small=False, duplicate=True)
 
         # Restore just the recipient first. Prove autonomous catch-up without a manual submission.
         b.connect()
         if args.auto:
             b.adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+            check_state(plan, False, args.via)
         start = time.monotonic()
         b.resume()
         if args.auto:
-            while rpc("crx_getFrontier", plan)["paid_mask"] != 2:
+            while rpc("crx_getFrontier", plan)["paid_mask"] != (4 if args.via else 2):
                 require(time.monotonic() - start < 120, "No automatic WorkManager settlement")
                 time.sleep(0.5)
             print(f"WorkManager observed after {time.monotonic() - start:.2f} s")
-        b.phase("sync", id=plan)
-        check_state(plan, True)
-        a.connect()
-        a.resume()
-        a.phase("sync", id=plan)
-        check_state(plan, True)
-        print("PASS · both journals reconciled with L1")
+        last = b.phase("sync", id=plan)
+        check_state(plan, True, args.via)
+        if args.auto:
+            expected = (14 if args.via else 11) * UNIT - 2000
+            require(f"balance={expected}" in last.split(), "Recipient fee or payout mismatch")
+        for d in devices[:-1]:
+            d.connect()
+            d.resume()
+            settled = d.phase("sync", id=plan)
+            check_state(plan, True, args.via)
+            if args.auto:
+                expected = (6 * UNIT - 5000 if args.via else 9 * UNIT - 4000) if d == a else 10 * UNIT - 1000
+                require(f"balance={expected}" in settled.split(), "Sponsor or intermediary balance mismatch")
+        print("PASS · all journals reconciled with L1")
     finally:
         for d in devices:
             for cleanup in (d.resume, d.disconnect):
