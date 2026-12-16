@@ -248,7 +248,7 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
         let block_store_for_rpc = Arc::clone(&block_store);
         let mempool_for_rpc = mempool.clone();
 
-        let (mut handle, _scheme) = spawn_hybrid_pq_simplex_node(
+        let (mut handle, scheme) = spawn_hybrid_pq_simplex_node(
             context
                 .child("validator")
                 .with_attribute("idx", config.validator_index),
@@ -301,7 +301,15 @@ pub fn run_node(config: NodeConfig, max_height: Option<u64>) -> Result<(), Strin
                 mempool: mempool_for_rpc,
                 tx_broadcaster: handle.tx_broadcaster.clone(),
             });
+            let proof_committee = scheme.proof_committee();
+            if let Some(committee) = &proof_committee {
+                println!(
+                    "FRONTIER_COMMITTEE node={node_name} pin={}",
+                    encode_hex(&committee.fingerprint())
+                );
+            }
             let rpc_ctx = RpcContext {
+                proof_committee,
                 store: store_for_rpc,
                 block_store: block_store_for_rpc,
                 submitter,

@@ -14,6 +14,7 @@ pub mod simplex_app;
 pub mod simplex_runner;
 pub mod staking;
 pub mod wire;
+pub mod witness;
 
 pub use block_store::BlockStore;
 pub use builder::{

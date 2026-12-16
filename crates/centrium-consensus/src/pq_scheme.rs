@@ -308,6 +308,15 @@ impl HybridVoteScheme {
             .map(PreparedHybridPublicKey::public_key)
     }
 
+    /// Public-only committee in Simplex order. No signing handle crosses the RPC boundary.
+    pub fn proof_committee(&self) -> Option<crate::witness::ProofCommittee> {
+        crate::witness::ProofCommittee::new(
+            self.chain_id,
+            self.hybrid_keys.clone(),
+            &self.namespace.finalize,
+        )
+    }
+
     /// Returns a snapshot of Ed25519 / ML-DSA-65 verification telemetry.
     pub fn stats(&self) -> VoteVerifySnapshot {
         self.stats.snapshot()

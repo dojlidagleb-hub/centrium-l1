@@ -151,6 +151,7 @@ async fn rpc_server_serves_all_five_crx_methods_over_http() {
         block_store: Arc::new(Mutex::new(block_store)),
         submitter,
         max_validators: 4,
+        proof_committee: None,
     };
     let (addr, server_handle) =
         start_rpc_server(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), ctx)

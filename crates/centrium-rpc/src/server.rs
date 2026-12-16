@@ -38,6 +38,8 @@ pub struct RpcContext {
     pub submitter: Arc<dyn TxSubmitter>,
     /// Upper bound on committee size for bounded `SlhCheckpoint` decoding.
     pub max_validators: usize,
+    /// Static public voting keys for portable finality proofs.
+    pub proof_committee: Option<centrium_consensus::witness::ProofCommittee>,
 }
 
 fn rpc_err(code: i32, msg: impl Into<String>) -> ErrorObjectOwned {
@@ -49,6 +51,7 @@ fn rpc_err(code: i32, msg: impl Into<String>) -> ErrorObjectOwned {
 pub fn build_rpc_module(ctx: RpcContext) -> Result<RpcModule<RpcContext>, String> {
     let mut module = RpcModule::new(ctx);
     crate::attestation::register(&mut module)?;
+    register_proof(&mut module)?;
 
     module
         .register_method("crx_sendTx", |params, ctx, _| {
@@ -322,4 +325,61 @@ pub async fn start_rpc_server(
         .map_err(|e| format!("failed reading RPC local_addr: {e}"))?;
     let handle = server.start(module);
     Ok((local_addr, handle))
+}
+
+// One scan per service at a time. Locks never span the tree traversal,
+// certificate checks or serialization. A commit in flight is retryable.
+fn register_proof(module: &mut RpcModule<RpcContext>) -> Result<(), String> {
+    let gate = Arc::new(Mutex::new(()));
+    module
+        .register_blocking_method("crx_getFrontierProof", move |params, ctx, _| {
+            let input: String = params
+                .one()
+                .map_err(|_| rpc_err(ERR_INVALID_PARAMS, "plan id"))?;
+            if input.len() != 64 {
+                return Err(rpc_err(ERR_INVALID_PARAMS, "expected 32-byte plan id"));
+            }
+            let id = Hash32(decode_hex_32(&input).map_err(|e| rpc_err(ERR_INVALID_PARAMS, e))?);
+            let committee = ctx
+                .proof_committee
+                .as_ref()
+                .ok_or_else(|| rpc_err(-32003, "unsupported committee"))?;
+            let _guard = gate
+                .try_lock()
+                .map_err(|_| rpc_err(-32002, "proof builder busy"))?;
+            let reader = ctx
+                .store
+                .lock()
+                .map_err(|_| rpc_err(ERR_INTERNAL, "state lock"))?
+                .witness_reader()
+                .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?;
+            let Some(proof) = reader
+                .prove(&id)
+                .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?
+            else {
+                return Ok::<Option<String>, ErrorObjectOwned>(None);
+            };
+            let (header, cert) = {
+                let bs = ctx
+                    .block_store
+                    .lock()
+                    .map_err(|_| rpc_err(ERR_INTERNAL, "block lock"))?;
+                let header = bs
+                    .get_block_by_height(proof.height)
+                    .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?
+                    .ok_or_else(|| rpc_err(-32002, "pending block persistence"))?
+                    .header;
+                let cert = bs
+                    .get_finalization_by_height(proof.height)
+                    .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))?
+                    .ok_or_else(|| rpc_err(-32002, "pending direct finality certificate"))?;
+                (header, cert)
+            };
+            let bytes = committee
+                .export(&header, &cert, proof)
+                .map_err(|e| rpc_err(ERR_INTERNAL, e))?;
+            Ok(Some(encode_hex(&bytes)))
+        })
+        .map_err(|e| format!("register crx_getFrontierProof: {e}"))?;
+    Ok(())
 }
