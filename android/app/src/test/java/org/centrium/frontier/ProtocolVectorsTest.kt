@@ -73,6 +73,14 @@ class ProtocolVectorsTest {
         rejected { policy.verify(policy.popHash(plan.chain + 1), pop) }
     }
 
+    @Test fun collateralPreviewShowsJointDemandAndBreaksTiesDeterministically() {
+        fun v(index: Int, amount: Long, mask: Int) = Vertex(ByteArray(32) { index.toByte() }, amount * UNIT, mask)
+        val tied = Plan(1, 0, 100, listOf(v(0, 0, 2), v(1, 5, 4), v(2, 5, 0)))
+        assertEquals(Liability(1, 2, 5 * UNIT), tied.initial)
+        val growing = Plan(1, 0, 100, listOf(v(0, 0, 2), v(1, 9, 12), v(2, 7, 0), v(3, 4, 0)))
+        assertEquals(Liability(3, 12, 11 * UNIT), growing.initial)
+    }
+
     @Test fun regenerateRowsMessageBodiesAndFramesByteForByte() {
         val v = kat()
         assertEquals("Centrium Frontier v1", v.getString("version"))
@@ -81,6 +89,15 @@ class ProtocolVectorsTest {
         assertArrayEquals(v.raw("id"), plan.id)
         assertEquals(v.getLong("reserve"), plan.reserve)
         assertEquals(11 * UNIT, plan.envelope(3))
+        val witnesses = v.getJSONArray("liability")
+        assertEquals(4, witnesses.length())
+        for (i in 0 until witnesses.length()) {
+            val item = witnesses.getJSONObject(i)
+            val q = plan.liability(item.getInt("sources"))
+            assertEquals(item.getInt("inside"), q.inside)
+            assertEquals(item.getInt("recipients"), q.recipients)
+            assertEquals(item.getLong("total"), q.total)
+        }
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(plan.id, "HmacSHA256"))
         assertArrayEquals(v.raw("public_hmac_0_1"), mac.doFinal(openingInput(plan, 0, 1)))

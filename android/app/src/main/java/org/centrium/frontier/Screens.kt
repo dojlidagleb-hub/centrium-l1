@@ -166,6 +166,13 @@ internal fun Plans(view: WalletView, identity: Identity, enabled: Boolean, model
     }
 }
 
+private fun Plan.describeRisk(q: Liability, paid: Int = 0): String {
+    val remaining = q.recipients and paid.inv()
+    if (remaining == 0) return "Все возможные выплаты из этого залога уже проведены."
+    val amounts = bits(remaining).joinToString(" + ") { "#$it (${nodes[it].weight.crx()})" }
+    return "Один из вариантов максимальной выплаты из остатка — $amounts = ${weight(remaining).crx()} CRX."
+}
+
 @Composable
 private fun PlanSummary(view: WalletView, s: Snapshot, me: Int) {
     val plan = s.plan
@@ -184,6 +191,7 @@ private fun PlanSummary(view: WalletView, s: Snapshot, me: Int) {
         Metric("Остаток залога", "${s.locked.crx()} CRX")
         Metric("Возвращено спонсору", "${s.refunded.crx()} CRX")
         Metric("Выплачено участникам", "${plan.weight(s.paid).crx()} CRX", Mint)
+        if (plan.n > 2) s.liability?.let { Hint(plan.describeRisk(it, s.paid), Sky) }
         if (s.forks != 0) Hint("Обнаружена развилка у ${bits(s.forks).joinToString { "#$it" }}. Начисления учитывают общий залог.", Coral)
         if (s.paid and bit(me) != 0) Status("Моя выплата подтверждена")
         else if (s.terminal and bit(me) != 0) Hint("Путь включён. При отсутствии пересылки выплата произойдёт при закрытии.", Sky)
@@ -247,6 +255,13 @@ private fun NewPlan(identity: Identity, enabled: Boolean, model: WalletModel) {
         val draft = result.getOrNull()
         if (draft != null) {
             Metric("Залог", "${draft.reserve.crx()} CRX", Mint)
+            if (advanced) {
+                Hint(draft.plan.describeRisk(draft.plan.initial), Sky)
+                val direct = draft.plan.weight(draft.vertices[0].outgoing)
+                if (draft.reserve > direct) {
+                    Hint("Разветвление после первого шага увеличивает залог на ${(draft.reserve - direct).crx()} CRX.", Amber)
+                }
+            }
             Metric("Комиссия открытия", "${((1 + draft.vertices.size) * identity.fee).crx()} CRX")
         } else if ((if (advanced) rows else target).isNotBlank()) {
             Hint(result.exceptionOrNull()?.display() ?: "Проверьте параметры", Amber)
@@ -260,8 +275,9 @@ private fun NewPlan(identity: Identity, enabled: Boolean, model: WalletModel) {
             val to = bits(v.outgoing).joinToString { "#$it" }.ifBlank { "конец" }
             "#$i · ${v.weight.crx()} CRX → $to\n${v.account.hex()}"
         }.joinToString("\n\n")
+        val risk = if (d.plan.n > 2) d.plan.describeRisk(d.plan.initial) + "\n\n" else ""
         Confirm("Заблокировать ${d.reserve.crx()} CRX?",
-            "Комиссия ${fee.crx()} CRX. Срок ${d.lifetime} блоков. Риск спонсора достигает всего залога. Участники и суммы публичны.\n\n$details",
+            "Комиссия ${fee.crx()} CRX. Срок ${d.lifetime} блоков. Риск спонсора достигает всего залога. Участники и суммы публичны.\n\n$risk$details",
             "Подписать", { review = null }) { model.open(d) }
     }
 }

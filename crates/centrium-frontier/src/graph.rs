@@ -14,6 +14,15 @@ pub struct Vertex {
     pub outgoing: u16,
 }
 
+/// A maximizing rooted set and its simultaneously payable outer boundary.
+/// Masks use vertex indices. Ties select the lowest numeric inside mask.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Liability {
+    pub inside: u16,
+    pub recipients: u16,
+    pub total: u64,
+}
+
 /// A validated topologically ordered plan. Fields are immutable after validation.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Plan {
@@ -108,18 +117,39 @@ impl Plan {
     /// Enumerate supersets directly. In a DAG, a predecessor for each non-root
     /// suffices for rooted reachability by induction on the vertex index.
     pub fn envelope(&self, sources: u16) -> Result<u64> {
+        Ok(self.liability(sources)?.total)
+    }
+
+    /// The witness attains the bound in the fully openable model for any
+    /// valid observed source mask. It is derived locally, never trusted on wire.
+    pub fn liability(&self, sources: u16) -> Result<Liability> {
         require(
             sources & 1 == 1 && sources & !self.all() == 0,
             "source mask",
         )?;
-        let optional = self.all() & !sources;
+        // Removing an optional sink preserves reachability and adds it to
+        // the boundary. Its strictly positive weight rules it out of an optimum.
+        let optional = self.all() & !sources & !self.sinks();
         let mut extra = optional;
-        let mut best = 0;
+        let mut best = Liability {
+            inside: self.all(),
+            recipients: 0,
+            total: 0,
+        };
         loop {
             let set = sources | extra;
             let heads = indices(set).fold(0u16, |m, i| m | self.vertices[i].outgoing);
             if set & !(1 | heads) == 0 {
-                best = best.max(self.weight(heads & !set));
+                let recipients = heads & !set;
+                let total = self.weight(recipients);
+                // Descending submask order makes the last equal result canonical.
+                if total >= best.total {
+                    best = Liability {
+                        inside: set,
+                        recipients,
+                        total,
+                    };
+                }
             }
             if extra == 0 {
                 break;

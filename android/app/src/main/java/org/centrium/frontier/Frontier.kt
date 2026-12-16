@@ -7,11 +7,13 @@ internal const val UNIT = 1_000_000_000L
 internal const val MAX_RESERVE = 1000 * UNIT
 internal fun bit(i: Int) = 1 shl i
 internal fun bits(mask: Int) = (0 until 12).filter { mask and bit(it) != 0 }
+internal data class Liability(val inside: Int, val recipients: Int, val total: Long)
 internal class Vertex(val account: ByteArray, val weight: Long, val outgoing: Int)
 
 internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val nodes: List<Vertex>) {
     val n = nodes.size
     val all = bit(n) - 1
+    val initial: Liability
     val reserve: Long
     val id: ByteArray
     val sinks: Int
@@ -35,7 +37,8 @@ internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val no
             reached = reached or v.outgoing
         }
         sinks = leaves
-        reserve = envelope(1)
+        initial = liability(1)
+        reserve = initial.total
         require(reserve in 1_000_000L..MAX_RESERVE) { "Залог вне 0,001…1000 CRX" }
         id = encode().sha256()
     }
@@ -43,14 +46,22 @@ internal class Plan(val chain: Long, val nonce: Long, val deadline: Long, val no
     fun weight(mask: Int) = nodes.indices.sumOf { if (mask and bit(it) != 0) nodes[it].weight else 0L }
 
     // Independent enumeration of rooted supersets of observed spenders.
-    fun envelope(sources: Int): Long {
+    fun envelope(sources: Int) = liability(sources).total
+
+    fun liability(sources: Int): Liability {
         require(sources and 1 == 1 && sources and all == sources)
-        var best = 0L
+        var best = Liability(all, 0, 0L)
         for (s in 1..all step 2) {
             if (s and sources != sources) continue
             var heads = 0
             for (i in nodes.indices) if (s and bit(i) != 0) heads = heads or nodes[i].outgoing
-            if (s and (heads or 1) == s) best = maxOf(best, weight(heads and s.inv()))
+            if (s and (heads or 1) == s) {
+                val recipients = heads and s.inv()
+                val total = weight(recipients)
+                if (total > best.total || total == best.total && s < best.inside) {
+                    best = Liability(s, recipients, total)
+                }
+            }
         }
         return best
     }

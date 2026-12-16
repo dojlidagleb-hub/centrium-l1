@@ -93,6 +93,7 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
     val paid = json.getInt("paid_mask")
     val terminal = json.getInt("terminal_mask")
     val forks = json.getInt("fork_mask")
+    val liability: Liability?
     val locked = json.getLong("locked")
     val refunded = json.getLong("refunded")
     val ready: Boolean get() = book.ready && !closed
@@ -122,7 +123,8 @@ internal class Snapshot(val json: JSONObject, id: String, chain: Long) {
         }
         require(forks == forkMask && terminal == heads and sources.inv())
         require(paid == if (closed) terminal else terminal and plan.sinks)
-        val balance = if (closed) 0L else plan.envelope(sources) - plan.weight(paid)
+        liability = if (closed) null else if (sources == 1) plan.initial else plan.liability(sources)
+        val balance = if (liability == null) 0L else liability.total - plan.weight(paid)
         require(locked == balance && refunded == plan.reserve - locked - plan.weight(paid)) { "Баланс залога" }
     }
 

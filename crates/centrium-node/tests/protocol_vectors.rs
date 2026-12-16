@@ -23,6 +23,15 @@ fn shared_plan_rows_every_wire_message_and_all_fragment_boundaries() {
     assert_eq!(plan.encode(), bytes(&v["plan"]));
     assert_eq!(plan.id().as_slice(), bytes(&v["id"]));
     assert_eq!(plan.reserve(), v["reserve"].as_u64().unwrap());
+    let cuts = v["liability"].as_array().unwrap();
+    assert_eq!(cuts.len(), 4);
+    for item in cuts {
+        let source = u16::try_from(item["sources"].as_u64().unwrap()).unwrap();
+        let q = plan.liability(source).unwrap();
+        assert_eq!(item["inside"], q.inside);
+        assert_eq!(item["recipients"], q.recipients);
+        assert_eq!(item["total"], q.total);
+    }
     assert_eq!(
         derive_opening(&plan.id(), &plan.id(), 0, 1)
             .unwrap()

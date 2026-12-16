@@ -7,7 +7,7 @@ mod proof;
 mod settlement;
 pub mod transport;
 
-pub use graph::{MAX_RESERVE, MAX_VERTICES, MIN_RESERVE, Plan, Vertex};
+pub use graph::{Liability, MAX_RESERVE, MAX_VERTICES, MIN_RESERVE, Plan, Vertex};
 pub use proof::{Binding, Path, commitment, derive_opening};
 pub use settlement::{Book, Change};
 

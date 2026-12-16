@@ -125,7 +125,8 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
 }
 
 internal class Draft(val vertices: List<Vertex>, val lifetime: Long) {
-    val reserve = Plan(0, 0, 0, vertices).reserve
+    val plan = Plan(0, 0, 0, vertices)
+    val reserve = plan.reserve
 
     init { require(lifetime in 9L..604800L) { "Срок от 9 до 604800 блоков" } }
 
