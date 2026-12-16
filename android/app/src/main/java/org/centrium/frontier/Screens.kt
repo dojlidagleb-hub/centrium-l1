@@ -102,7 +102,7 @@ internal fun Home(view: WalletView, installation: Installation, enabled: Boolean
         Text("Тестовая сеть ${profile.chain}", style = MaterialTheme.typography.titleMedium)
         Field("Доверенный RPC", endpoint, { endpoint = it })
         Metric("Базовая комиссия", "${profile.fee.crx()} CRX")
-        Hint("Приложение доверяет финализированным данным выбранного RPC. Поддерживаются HTTPS и локальный HTTP через ADB.")
+        Hint("Сведения о балансе и текущей высоте поступают от доверенного RPC. Проверка планов настраивается в разделе «Чек».")
         TextButton(onClick = { model.endpoint(endpoint) }, enabled = enabled && endpoint.isNotBlank()) {
             Text("Проверить и сохранить RPC")
         }
@@ -115,6 +115,8 @@ internal fun Plans(view: WalletView, identity: Identity, enabled: Boolean, model
     var id by rememberSaveable { mutableStateOf("") }
     var bind by remember { mutableStateOf(false) }
     Head("Планы")
+    if (view.pin == null) Hint("Планы получены через доверенный RPC. В разделе «Чек» можно проверить квитанцию.", Amber)
+    else Status("Планы · проверка подписей Simplex")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Мои", "По ID", "Создать").forEachIndexed { index, text ->
             FilterChip(selected = mode == index, onClick = { mode = index }, label = { Text(text) })

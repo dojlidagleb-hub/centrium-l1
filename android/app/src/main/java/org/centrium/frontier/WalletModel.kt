@@ -12,11 +12,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class CheckedFile(val bytes: ByteArray, val witness: Witness)
+
 internal data class Screen(
     val installation: Installation? = null,
     val view: WalletView? = null,
     val busy: String? = "Открываем хранилище",
     val notice: String = "",
+    val proof: CheckedFile? = null,
     val error: Boolean = false
 )
 
@@ -118,6 +121,40 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
             it.write(content.toByteArray(Charsets.UTF_8))
         }
         if (log) "Журнал экспортирован" else "Сохранён публичный файл регистрации"
+    }
+
+    fun setCommittee(pin: String) = run("Сохраняем отпечаток") {
+        wallet().pinCommittee(pin)
+        clearProof()
+        "Для каждого полученного плана требуется доказательство валидаторов"
+    }
+
+    fun clearProof() { current.update { it.copy(proof = null) } }
+
+    private fun acceptFile(raw: ByteArray, w: Witness): String {
+        val s = w.snapshot
+        current.update { it.copy(proof = CheckedFile(raw, w)) }
+        Inspector.log("CFW1", "Блок ${s.height} · ${w.signers}/${w.size} подписей · ${raw.size} Б")
+        return if (s.closed) "Проверен итог закрытого плана" else "Проверен снимок открытого плана"
+    }
+
+    fun checkFile(uri: Uri, pin: String) = run("Проверяем файл без сети") {
+        clearProof()
+        val raw = requireNotNull(app.contentResolver.openInputStream(uri)).use(Witness::read)
+        val w = timed(Inspector::log, "CFW1", "Автономная проверка") { Witness.verify(raw, pin) }
+        acceptFile(raw, w)
+    }
+
+    fun fetchProof(id: String, pin: String) = run("Получаем и проверяем блок") {
+        clearProof()
+        val (raw, w) = wallet().fetchProof(id, pin)
+        acceptFile(raw, w)
+    }
+
+    fun saveProof(uri: Uri) = run("Экспортируем квитанцию") {
+        val file = requireNotNull(current.value.proof) { "Сначала проверьте квитанцию" }
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(file.bytes) }
+        "Сохранена квитанция · ${file.bytes.size} Б"
     }
 
     fun dismiss() { current.update { it.copy(notice = "", error = false) } }

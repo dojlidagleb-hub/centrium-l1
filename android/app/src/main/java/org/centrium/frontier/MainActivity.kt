@@ -72,7 +72,7 @@ private val theme = darkColorScheme(
 )
 
 private enum class Page(val label: String) {
-    HOME("Кошелёк"), PLAN("Планы"), RADIO("Обмен"), LOG("Журнал")
+    HOME("Кошелёк"), PLAN("Планы"), RADIO("Обмен"), PROOF("Чек"), LOG("Журнал")
 }
 
 @Composable
@@ -156,7 +156,9 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
             } else key(page) {
                 Column(width.verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (screen.installation == null || screen.view == null) {
+                    if (page == Page.PROOF) {
+                        ProofPage(model, screen, screen.busy == null && !radio.running)
+                    } else if (screen.installation == null || screen.view == null) {
                         if (screen.busy == null) Welcome(model)
                     } else {
                         val installation = requireNotNull(screen.installation)
@@ -174,7 +176,7 @@ private fun Centrium(model: WalletModel) = MaterialTheme(colorScheme = theme) {
                             Page.PLAN -> Plans(view, installation.wallet.identity, enabled, model) { page = Page.RADIO }
                             Page.RADIO -> ExchangePage(view, installation.wallet.identity, radio, enabled,
                                 { page = Page.PLAN }, model.radio::stop, exchange)
-                            Page.LOG -> Unit
+                            Page.LOG, Page.PROOF -> Unit
                         }
                     }
                 }
@@ -207,6 +209,16 @@ private fun NavGlyph(page: Page, color: Color) {
                 line(.68f,.13f,.87f,.32f)
                 line(.9f,.68f,.14f,.68f)
                 line(.13f,.68f,.32f,.87f)
+            }
+            Page.PROOF -> {
+                line(.5f,.07f,.88f,.22f)
+                line(.88f,.22f,.82f,.65f)
+                line(.82f,.65f,.5f,.94f)
+                line(.5f,.94f,.18f,.65f)
+                line(.18f,.65f,.12f,.22f)
+                line(.12f,.22f,.5f,.07f)
+                line(.32f,.47f,.46f,.61f)
+                line(.46f,.61f,.68f,.35f)
             }
             Page.LOG -> for (i in 0..2) {
                 val y = .2f + i*.3f
