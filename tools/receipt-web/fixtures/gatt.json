@@ -1,0 +1,24 @@
+{
+  "sha256": "7be7b022e903332ac0e9059198ed7b67f0e0cb91294fcf89eb5bb3e0888bff7b",
+  "size": 19152,
+  "pin": "dee2af20cea43baa4523fcf8aabf76be288f193f195315758f3036722b6814e6",
+  "expected": {
+    "block": "5d2fec77d068542a70bb27454951d230b15280faf2c22a74d870f3a22f511ff1",
+    "chain": 1,
+    "closed": false,
+    "committee": 4,
+    "credits": [
+      {
+        "account": "92965d343621d9759e7d3a80732b717093ae851a010d6cd3041abebfa6b15f4c",
+        "amount": 4000000000,
+        "credit_id": "dae1167cb17d47df40d72b08bbb8011b2340878fc4f834c36bdcfbc0ab9d275b"
+      }
+    ],
+    "height": 119,
+    "locked": 0,
+    "matched_credit_id": "dae1167cb17d47df40d72b08bbb8011b2340878fc4f834c36bdcfbc0ab9d275b",
+    "plan": "d132d4fdf0f28a4b5e76f00be8a4f2fa2ab48e997bb0de272864b0d500076dea",
+    "refunded": 5000000000,
+    "signers": 3
+  }
+}

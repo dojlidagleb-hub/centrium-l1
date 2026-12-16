@@ -1,0 +1,21 @@
+{
+  "name": "centrium-receipt-verifier",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.8.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

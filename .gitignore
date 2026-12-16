@@ -4,6 +4,9 @@
 fuzz/artifacts/
 fuzz/corpus/
 __pycache__/
+node_modules/
+/test-results/
+/playwright-report/
 *.pyc
 
 # Android, Gradle and local-only wallet material
@@ -30,6 +33,7 @@ node[0-9]*.json
 faucet.json
 *.cfw
 !/test-vectors/cfw1/*.cfw
+!/tools/receipt-web/fixtures/gatt.cfw
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
