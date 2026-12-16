@@ -15,6 +15,8 @@ import threading
 import time
 import urllib.request
 
+from committee_pin import committee_pin
+
 PACKAGE = "org.centrium.frontier"
 RUNNER = f"{PACKAGE}.test/androidx.test.runner.AndroidJUnitRunner"
 LAB = "centrium-frontier-lab"
@@ -140,7 +142,11 @@ class Device:
         return output
 
     def create(self):
-        address = read_value(self.phase("create"), "address")
+        # Derive the anchor from the host's genesis file, never from an RPC reply.
+        pin = committee_pin(json.loads(run("docker", "exec", LAB, "cat", f"{DB}/genesis.json")))
+        created = self.phase("create", committee=pin)
+        require(read_value(created, "committee") == pin, "Missing committee pin")
+        address = read_value(created, "address")
         public = self.adb("exec-out", "run-as", PACKAGE, "cat", "cache/pair-registration.hex")
         require(re.fullmatch("[0-9a-f]{10822}", public), "Unexpected public registration format")
         run("docker", "exec", "-i", LAB, "sh", "-c", f"cat >{DB}/public.hex", data=public.encode("ascii"))

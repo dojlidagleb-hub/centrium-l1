@@ -97,6 +97,10 @@ class OnDeviceTest {
         if (phase == "create") {
             check(Installation.open(app) == null && !marker.exists()) { "Use a fresh dedicated installation" }
             val info = Installation.create(app, LOCAL_RPC, false)
+            val pin = requireNotNull(args.getString("committee"))
+            info.wallet.pinCommittee(pin)
+            check(info.wallet.view().pin == pin)
+            report("committee", pin)
             val profile = info.wallet.identity
             marker.writeText(profile.policy.account.hex())
             File(app.cacheDir, "pair-registration.hex").writeText(profile.registration.hex())
@@ -182,6 +186,11 @@ class OnDeviceTest {
                 val view = wallet.view()
                 val snap = requireNotNull(view.snapshot)
                 require(snap.plan.id.hex() == id && snap.paid == bit(snap.plan.n - 1) && snap.locked == 0L)
+                val pin = requireNotNull(view.pin)
+                val (proof, verified) = wallet.fetchProof(id, pin)
+                check(verified.snapshot.paid == snap.paid)
+                report("proof", "bytes=${proof.size} signatures=${verified.signers}/${verified.size} height=${verified.snapshot.height}")
+                measure("verifyProof", 21) { Witness.verify(proof, pin, id, wallet.identity.chain) }
                 report("paid", "mask=${snap.paid} locked=${snap.locked} balance=${view.funds?.available}")
             }
             else -> error("Invalid phase")
