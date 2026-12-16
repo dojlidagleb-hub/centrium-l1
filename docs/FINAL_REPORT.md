@@ -1,294 +1,162 @@
-# Centrium Frontier v1. Итоги исследования и испытаний
+# Centrium Frontier · Research and test report
 
-> Здесь приведены испытания версии 0.2.0. Результаты версии 0.3.0, проверка
-> подписей валидаторов на телефоне и кассовый эксперимент описаны
-> [в дополнении о квитанциях](RECEIPTS.md).
+16 December 2026 · [Frontier 0.4 testnet](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.4.0-testnet) · original core `c591d33`
 
-16 декабря 2026 года · локальная ветка `feat/offline-frontier` · основа `c591d33`
+**Observed outcome.** Three separate Android 15 installations transferred a claim A → B → C with no active network. Both hops survived an interruption and a duplicate exchange. Only C initially reconnected. Four Rust validators settled the payment. Out of 9 test CRX, C received 4 and the sponsor recovered 5. This used the Android Bluetooth stack over simulated radio. Physical phone tests remain open.
 
-**Проверенный результат.** Три независимые установки Android 15 передали
-требование A→B→C при отключённой сети, пережили обрывы на обоих переходах
-и повторили обмен. Четыре Rust-валидатора согласовали выплату 4 CRX
-получателю и возврат 5 CRX спонсору из 9 CRX залога. В момент расчёта
-сеть вернули только C. Android работал на эмуляторах с виртуальным BLE.
-Доказательств работы на двух физических телефонах пока нет.
+[Install and reproduce](ANDROID.md) · [Specification](WHITEPAPER.md) · [Formal model](../formal/README.md) · [Core baseline](BASELINE.md) · [Vectors](../test-vectors/README.md) · [Measurements](benchmarks/)
 
-[Полевой протокол и установка](ANDROID.md) · [Спецификация](WHITEPAPER.md)
-· [Формальная модель](../formal/README.md) · [Исходная L1](BASELINE.md)
-· [Векторы](../test-vectors/README.md) · [Измерения](benchmarks/)
+## Current release
 
-## 1. Что предложено
+The signed Android 12+ APK installs as `org.centrium.frontier.testnet`, version code 3. The public package and debug lab use separate stores. The English demo verifies historical test data in airplane mode without creating a wallet. [Check the file and signer](ANDROID.md#installation-and-verification).
 
-До отключения спонсор выбирает 2–12 счетов, разрешённые направления
-и сумму для каждой позиции. Любой участник может отдать разрешение дальше
-по разрешённому ребру. Тогда он уступает своё требование. Все входы в одну
-позицию дают максимум одну выплату. Увидев новое ребро, L1 объединяет его
-с уже предъявленными. Два несовместимых на честном телефоне распоряжения
-могут оба попасть в реестр. Порядок подачи не определяет победителя.
-
-Для примера у плательщика есть два возможных адресата на 9 и 7 CRX.
-Оба могут передать право одному магазину на 4 CRX. Если плательщик
-скопирован, одновременно могут потребоваться 9 и 7. Первоначально нужен
-залог 16. После предъявления пути через первого адресата в магазин максимум
-равен 7+4. Контракт сразу платит магазину 4, возвращает 5 и оставляет 7.
-Второй путь в тот же магазин не оплачивает магазин повторно. Если второй
-адресат ничего не передал и его вход включён, ему выплатят 7 при закрытии.
-
-### Научная претензия и её границы
-
-Пусть F — предъявленные рёбра, I — их источники вместе с корнем, T —
-достигнутые вершины без исходящего предъявления, D — вершины T без
-разрешённых выходов. Для каждого связного из корня множества S, содержащего
-I, сложим номиналы его непосредственных внешних соседей, считая каждого
-один раз. Назовём наибольшую сумму C(I). Тогда
-
-\[
- \max_{F'\supseteq F} w(T(F'))=C(I),\qquad
- L_{\min}(F)=C(I)-w(D).
-\]
-
-Каждое допустимое продолжение ограничено границей своих источников.
-Обратно, для выбранного S можно предъявить пути из корня к каждому внешнему
-соседу, не делая ни одного из них источником. Оценка достижима, когда
-посредники могут открыть все нужные разрешения и предъявления успевают
-войти до H. Следовательно, уменьшение блокировки ниже указанного остатка
-оставляет хотя бы одно продолжение без покрытия. При потере ключей,
-неоткрываемой строке или исчерпанном времени резерв консервативен.
-
-Вклад состоит в точной связи между правом на выплату, условным максимумом,
-необратимыми ранними выплатами и правилом освобождения залога. Дополнительно
-[раздел 2](WHITEPAPER.md#2-математическое-ядро) даёт проверку роста по
-одному префиксу пути, конструктивное объяснение суммы в кошельке и
-сведение из задачи покрытия для обобщённых графов.
-
-**Приоритет не установлен.** Самостоятельного основания заявлять «аналогов
-нет» или гарантировать публикацию нет. В [обзоре](STATE_OF_THE_ART.md)
-есть близкие конструкции. [OGP](https://github.com/caiomodesti/offline-guarantee-protocol)
-допускает пропорциональное возмещение при нехватке обеспечения.
-[PayOff](https://arxiv.org/abs/2408.06956) рассматривает приватность, лимиты
-и риски отказа защищённого элемента. Известны и [задачи о листьях
-ориентированных деревьев](https://www.cs.tau.ac.il/~nogaa/PDFS/maxleaf.pdf).
-Среди проверенных материалов не выявлено совпадение всех трёх условий
-Frontier — предварительно выбранного DAG с уступкой права, точного
-условного бюджета при слияниях и раннего расчёта без отзыва выплат.
-Критерии отбора сужают сравнение. Наличие других решений остаётся возможным.
-
-### Две отброшенные идеи
-
-- **Извлечение секрета и страховой аукцион.** При k независимых продажах
-  на v и единственном покрытии B совокупная недоплата не меньше
-  \(\max(0,kv-B)\). Выявление нарушителя не создаёт средств. Розыгрыш
-  компенсации переносит риск на честных получателей.
-- **Локальные кворумы.** Пересечение кворумов работает при известном
-  составе и доступности достаточного числа свидетелей. У двух изолированных
-  телефонов их может не быть. Произвольно сменяемый состав теряет
-  гарантированное пересечение. Подробности обоих раундов в
-  [разборе гипотез](DESIGN_REVIEW.md).
-
-## 2. Что реализовано
-
-| Слой | Результат |
+| Evidence | Outcome |
 |---|---|
-| [Ядро Rust](../crates/centrium-frontier/src) | Проверка DAG, точный резерв и набор получателей, обязательства SHA-256, открытия HMAC-SHA-256, владение ключом P-256, канонические сообщения, GATT-фрагменты и расчёт. |
-| [Исполнение](../crates/centrium-state/src/engine/frontier.rs) | Тег `0x20` для Open, Bind, Present. Учет залога в locked и инварианте эмиссии, ранние выплаты, возвраты, закрытие в начале H. Учтены комиссии, газ, заморозка, nonce и проверка состояния очереди. |
-| [RPC](../crates/centrium-rpc/src) | `crx_getFrontier`, `crx_deviceChallenge`, `crx_verifyDevice`, штатная подача `crx_sendTx`. Кран регистрирует публичный файл Android с проверкой доказательства владения. |
-| [Кошелёк](../android/app/src/main/java/org/centrium/frontier) | Нативный Compose. Аккаунт, план и граф, обмен, Protocol Inspector. Ключи P-256, HMAC и AES в Android Keystore, реальные Ed25519 + ML-DSA-65, шифрование AES-GCM, атомарная запись намерения и квитанции, очередь и WorkManager. |
-| [Радиотранспорт](../android/app/src/main/java/org/centrium/frontier/Radio.kt) | Реклама, сканер, GATT Server и Client, чтение со смещением, запись с ответом, CRC32, подписи, ограниченное число повторов. После разрыва повторяется тот же пакет с нулевого смещения. |
-| [Проверка устройства](ATTESTATION.md) | Проверка цепочки с закреплёнными корнями, вызова, владения P-256, свойств загрузки и актуального статуса отзыва. Результат диагностический. Внешние HTTP-запросы не участвуют в консенсусе. |
+| [Android 0.4 results](benchmarks/frontier-04.json) | 13 JVM tests passed including one with four native processes. Both debug and release lint checks reported no issues in the local offline build. The lab wallet, instrumentation package and non-debuggable release were built. |
+| Signed APK, API 35 | On a clean emulator with airplane mode enabled, no active default network and no Bluetooth grants, the wallet verified block 149, verified the earlier block 29, rejected one changed Merkle proof bit, then verified the original again. |
+| [Three-emulator trace](benchmarks/android-35-gatt.txt) | All ten radio phase reports show `noActiveNetwork=true`. Successful A → B and B → C retries at MTU 23 took 1,380 and 1,526 ms. Duplicate sessions at MTU 517 took 618 and 639 ms. These figures exclude preceding interrupted attempts. |
+| Automatic settlement | The host observed payout after 6.33 s in this run. The first synchronized receipt at height 68 had `paid_mask=4` and zero locked. A separate offline Rust process checked a [later snapshot at height 119](RECEIPTS.md#replay-the-published-three-device-test). |
+| CFW1 verification on A, B, C | 21 timed calls per AVD. For 19,152-byte files, median/p95 in ms were 7.140/10.007 for A, 7.402/12.611 for B and 10.127/15.332 for C. Every quorum was 3 of 4. |
+| Checkout race | Eight concurrent processes offered proofs at heights 101 and 103 for one 4 CRX credit. One entry was accepted, seven duplicates were rejected and a repeat after restart was a duplicate. One shared SQLite store is required. |
 
-Код меняет правила исполнения блоков. Нужны единая ревизия валидаторов
-и отдельная тестовая цепь. Ветка не опубликована. Эксперименты не
-взаимодействовали с публичной денежной сетью.
+[0.3 receipt tests](RECEIPTS.md#evidence-from-030) document the earlier 117 Rust passes, separate live status test, 11 JVM passes, negative cases and independent emulator runs. The [CI workflow](../.github/workflows/ci.yml) builds the unsigned release too. The release signer stays outside CI.
 
-## 3. Проверки
+## 1. Result and limits of the research claim
 
-### Формальный уровень
+Before going offline, a sponsor selects 2–12 accounts, allowed directions and an amount per position. Each participant can pass authorization onward along an allowed edge, relinquishing its own claim. All arrivals at one position yield at most one payment. L1 unions new witnessed edges with previous ones. Two actions that would conflict on an honest phone can both be recorded without selecting a winner by arrival order.
 
-[Frontier.lean](../formal/Frontier.lean) прошёл `lean -DwarningAsError=true formal/Frontier.lean`
-с Lean 4.22.0. Проверены допустимость объединения и его минимальность
-по включению, равносильность условий покрытия, точный критерий
-необратимости, минимальная остаточная блокировка и два тождества баланса.
-В семи результатах `#print axioms` нет `sorryAx`. Для четырёх графовых
-утверждений список аксиом пуст, для трёх арифметических есть `propext` и
-`Quot.sound`. Предполагаются корректная модель наблюдения, монотонный вес
-и существование оптимума для утверждений о суммах. Криптографические
-редукции и аргументы о восстановлении изложены в статье. Верификация
-реализаций Rust и Kotlin в Lean не проводилась.
+Consider two first recipients worth 9 and 7 CRX. Both can forward to the same shop for 4. A copied payer can create a simultaneous need for 9 and 7, so lock 16. After a path through the first recipient reaches the shop, the maximum drops to 7 + 4. The ledger pays the shop 4, refunds 5 and holds 7. A second path to the shop does not pay it twice. If instead the other recipient receives directly and never forwards, that recipient gets 7 at closure.
 
-### Исполняемые проверки
+Let F denote presented edges, I their sources plus root, T reached vertices with no presented outgoing edge, and D the members of T with no permitted outgoing edge. For each internally root-reachable set S containing I, sum the weights of its direct external neighbors once each. Write C(I) for the maximum.
 
-| Проверка | Итог |
+$$
+\max_{F'\supseteq F} w(T(F'))=C(I),\qquad L_{\min}(F)=C(I)-w(D).
+$$
+
+The boundary of its source set bounds every continuation. Conversely, choose a maximizing S and present paths to each external neighbor without making any such neighbor a source. Equality assumes intermediaries can open the required authorizations and that presentations can arrive before H. Holding less leaves some continuation uncovered. Lost keys, unopenable commitments or insufficient time can make the reserve conservative.
+
+The contribution is the exact connection between payout entitlement, conditional liability, irrevocable early payments and reserve release. [Section 2](WHITEPAPER.md#2-mathematical-core) gives a one-path growth test, a constructive explanation for the wallet and a set-cover reduction for the general problem.
+
+**Priority remains unestablished.** The [review](STATE_OF_THE_ART.md) covers [OGP](https://github.com/caiomodesti/offline-guarantee-protocol), with a proportional allocation option under shortfall, [PayOff](https://arxiv.org/abs/2408.06956), with privacy, limits and secure-element failure analysis, and [directed leaf problems](https://www.cs.tau.ac.il/~nogaa/PDFS/maxleaf.pdf). We did not find the full combination of a preauthorized DAG with relinquishment, exact conditional liability under merging and early irrevocable payout in that sample. This limited search cannot establish uniqueness, patentability or acceptance for publication.
+
+### Two rejected ideas
+
+- **Secret extraction and insurance auction.** At k separate sales of v with only B available, aggregate shortfall is at least max(0, kv − B). Identifying a cheater cannot fund that difference. A lottery exposes honest recipients to nonpayment.
+- **Local quorums.** Quorum intersection assumes known membership and available witnesses. Two disconnected phones may lack the witnesses. Arbitrary committee replacement loses guaranteed overlap. See both rounds of [design review](DESIGN_REVIEW.md).
+
+## 2. Implementation
+
+| Layer | Delivered |
 |---|---|
-| `cargo build`, `cargo test`, `cargo clippy -- -D warnings` | Успех. В основном прогоне 113 прошло, 0 провалов, 1 сетевой тест пропущен по умолчанию. |
-| `cargo test --locked -p centrium-rpc --lib google_live_status -- --ignored --nocapture` | Отдельно прошёл. При проверке HTTPS разобрано 1875 записей статуса Google. Подписанные тестовые цепочки TEE и StrongBox проверялись на архивное время. |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings`, форматирование обоих манифестов и `cargo deny --locked check` | Успех. cargo-deny сообщил о нескольких версиях транзитивных зависимостей. |
-| [Проверки противника](../crates/centrium-frontier/tests), [интеграция](../crates/centrium-node/tests/adversarial_frontier.rs) | Независимая модель всех достижимых состояний на 680 сочетаниях графов и весов до 5 вершин, 343 матрицы покрытия × 8 условий, proptest, клонирование, конфликты, перестановки, повторы, повреждение байтов, обрывы, сроки и балансы. |
-| [libFuzzer](../fuzz/fuzz_targets/frontier_wire.rs) | 657 569 выполнений за 241 с, до 6144 байт, пик 429 МиБ, без падений. Корпус включал открытые векторы и сохранённые входы предыдущего прогона. |
-| `bash scripts/e2e_cluster.sh` | Четыре ноды согласовали хеши на высоте 20 после штатных переводов, отмены, заморозки, разблокировки и ротации. |
-| [Kotlin и совместимость](benchmarks/android-build.json) | 10 из 10. 4 теста протокола, 5 тестов журнала и кадров, 1 сквозной с настоящими процессами Rust. Единый [корпус JSON](../test-vectors/centrium_protocol_vectors.json) проверяется обеими реализациями. |
-| Android Gradle и [CI](../.github/workflows/ci.yml) | `testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` с `-PcentriumBin=/target/debug` прошли. Lint дал 0 ошибок и 7 уведомлений о доступных обновлениях. actionlint 1.7.9 прошёл локально. Облачный workflow не запускался. |
+| [Rust core](../crates/centrium-frontier/src) | DAG rules, exact reserve and maximizing payees, SHA-256 commitments, HMAC-SHA-256 openings, P-256 possession, canonical packets, ATT fragments and settlement |
+| [Execution](../crates/centrium-state/src/engine/frontier.rs) | `0x20` Open, Bind, Present, inclusion of escrow in locked and supply invariants, early payouts, refunds, closure at the start of H, fees, gas, freeze, nonces and mempool rechecks |
+| [RPC](../crates/centrium-rpc/src) | `crx_getFrontier`, `crx_getFrontierProof`, `crx_deviceChallenge`, `crx_verifyDevice`, existing `crx_sendTx` and faucet registration with verified public possession proof |
+| [Wallet](../android/app/src/main/java/org/centrium/frontier) | Native Compose account, graph, handoff, proofs and Protocol Inspector. Android Keystore P-256, HMAC and AES, software Ed25519 + ML-DSA-65, AES-GCM persistence, atomic intent and receipt, durable queue and WorkManager |
+| [Radio](../android/app/src/main/java/org/centrium/frontier/Radio.kt) | Advertising, scanning, GATT server/client, offset reads, writes with response, CRC32, signatures and bounded retries. After disconnect the same packet resumes from offset zero |
+| [Device assessment](ATTESTATION.md) | Pinned supported roots, challenge, P-256 possession, verified boot and revocation checks. External HTTP stays outside consensus |
+| [Offline evidence](RECEIPTS.md) | Rust and Kotlin check committee, hybrid Finalize votes, state path and plan accounting. The CLI can require an exact order. The checkout demo uses a stable credit ID |
 
-[Сводка вывода Rust](benchmarks/rust-tests.txt) включает отдельный сетевой тест.
-Для нового прогона мутаций с установленными nightly и cargo-fuzz
+The block rules require a coordinated validator revision and a fresh isolated chain. Publishing the code and APK does not launch a monetary network.
+
+## 3. Reproducibility and earlier runs
+
+### Formal results
+
+[Frontier.lean](../formal/Frontier.lean) passed `lean -DwarningAsError=true formal/Frontier.lean` with Lean 4.22.0. Seven results cover valid least union, equivalence of budget conditions, exact irrevocability, minimum locked remainder and two balance identities. No `#print axioms` list contains `sorryAx`. The four graph results list no axioms. The three arithmetic results use `propext` and `Quot.sound`. The assumptions include the observation model, monotone weight and an optimum for statements about sums. The article supplies separate arguments for cryptography and recovery. Lean does not verify the Rust or Kotlin implementations.
+
+### Initial 0.2 test campaign
+
+| Check | Result for that revision |
+|---|---|
+| `cargo build`, `cargo test` and `cargo clippy -- -D warnings` | Passed. 113 Rust tests passed, zero failures, one network test ignored by default |
+| `cargo test --locked -p centrium-rpc --lib google_live_status -- --ignored --nocapture` | Passed separately with 1,875 Google status records. Archived TEE and StrongBox chains used historical test time |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`, formatting both manifests and `cargo deny --locked check` | Passed. cargo-deny reported multiple versions of some transitive dependencies |
+| [Adversarial tests](../crates/centrium-frontier/tests), [node integration](../crates/centrium-node/tests/adversarial_frontier.rs) | Independent enumeration on 680 graph/weight combinations up to five vertices, 343 cover matrices × 8 conditions, proptest, cloning, conflict, reordering, replay, corrupted bytes, interruptions, timeouts and balances |
+| [libFuzzer](../fuzz/fuzz_targets/frontier_wire.rs) | 657,569 executions in 241 s, up to 6,144 bytes, peak 429 MiB. No observed crash. Started with public vectors and prior corpus |
+| `bash scripts/e2e_cluster.sh` | Four nodes agreed at height 20 after normal transfers, cancellation, freeze, unfreeze and rotation |
+| [Kotlin and interoperability](benchmarks/android-build.json) | 10 of 10. Four protocol tests, five journal/frame tests and one native Rust cluster integration. Both implementations read the [same JSON](../test-vectors/centrium_protocol_vectors.json) |
+| Gradle and CI definition | `testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` with `-PcentriumBin=/target/debug` passed. Lint reported seven available updates, no errors. Local actionlint 1.7.9 passed |
+
+The [Rust summary](benchmarks/rust-tests.txt) includes the live status test. To repeat mutations with nightly and cargo-fuzz installed, run
 
 ```sh
 python3 scripts/frontier_corpus.py
 cargo +nightly fuzz run frontier_wire fuzz/corpus/frontier_wire -- -max_total_time=240 -max_len=6144 -timeout=10 -print_final_stats=1
 ```
 
-### Два разных сквозных опыта
+### Two distinct end-to-end experiments
 
-**Денежная развилка.** [MobileClusterTest](../android/app/src/clusterTest/java/org/centrium/frontier/MobileClusterTest.kt)
-использовал четыре JVM-кошелька с ключами JCA, четыре нативных процесса
-и реальные подписанные транзакции. В этой проверке фрагменты передаются
-в памяти через кодеки. Один тестовый корень выдал 0→1→3 и 0→2.
-Состояние с повреждением отдельной записи распознано, корректный путь
-соседнего плана подан. На высоте 64 после закрытия все четыре ноды
-совпали. Из 16 CRX выплачены 4 и 7, возвращены 5, остаток 0. Время
-финального теста 36,647 с, включая настройку и ожидание блоков.
+**Branching.** [MobileClusterTest](../android/app/src/clusterTest/java/org/centrium/frontier/MobileClusterTest.kt) used four JVM wallets with JCA keys, four native processes and signed transactions. This test passed fragments in memory through the codecs. One root authorized 0 → 1 → 3 and 0 → 2. A damaged record was detected while a valid neighboring plan was submitted. At height 64 all nodes agreed after closure. Of 16 CRX, the ledger paid 4 and 7, returned 5 and locked zero. The original test took 36.647 s including setup and block waits.
 
-**Радиопередача.** [OnDeviceTest](../android/app/src/androidTest/java/org/centrium/frontier/OnDeviceTest.kt)
-и [сценарий](../scripts/android_pair.py) провели отдельный тест на трёх
-AVD API 35 x86-64 под WHPX, Android Emulator 37.3.10 с общим netsim.
-Приложение использовало Android BluetoothGatt и BluetoothGattServer.
-Хост управлял запуском и обрывом, передавал публичную регистрацию
-и ID для подготовки. Платёж, счёт и ACK шли через виртуальный BLE.
-Устройства работали без Wi-Fi, мобильных данных и пробросов RPC.
-В десяти отчётах фаз радио `noActiveNetwork=true`. Между фазами приложения
-повторно открывали журнал.
+**Radio.** [OnDeviceTest](../android/app/src/androidTest/java/org/centrium/frontier/OnDeviceTest.kt) and the [driver](../scripts/android_pair.py) ran three API 35 x86-64 AVDs under WHPX, Android Emulator 37.3.10 with shared netsim. The app called Android BluetoothGatt and BluetoothGattServer. The host controlled launch and interruption and supplied public registration and plan IDs. The invoice, payment and ACK went through virtual BLE. Wi-Fi, cellular data and RPC reverses were absent during exchange. All ten phase reports showed `noActiveNetwork=true`. Apps reopened their journals between phases.
 
-| Событие | Измерение заключительного прогона |
+| Event in the initial campaign | Observation |
 |---|---|
-| После подготовки | Высота 68, залог 9 CRX |
-| A→B с намеренным прерыванием, затем успешное переподключение | 154 Б, 13 записей при MTU 23, успешный сеанс до проверенного ACK 1402 мс |
-| Повтор на B | MTU 517, одна запись, прежний ACK, 625 мс |
-| B→C с прерыванием и переподключением | 186 Б, 16 записей при MTU 23, успешный сеанс 1543 мс |
-| Повтор на C | MTU 517, одна запись, прежний ACK, 639 мс |
-| Перед восстановлением сети | Высота 90, paid_mask=0, залог по-прежнему 9 CRX |
-| Сначала возвращается сеть C | Автоматическая подача замечена через 2,19 с, до ручной синхронизации. В блоке 93 одна транзакция. |
-| После сверки | paid_mask=4, остаток 0, возврат 5 CRX. Балансы A, B, C равны 5,999995, 9,999999 и 13,999998 CRX при исходных 10 у каждого. |
+| Setup | Height 68, 9 CRX locked |
+| A → B after interruption | 154 B, 13 writes at MTU 23, 1,402 ms to verified ACK in the successful session |
+| Repeat on B | MTU 517, one write, prior ACK, 625 ms |
+| B → C after interruption | 186 B, 16 writes at MTU 23, 1,543 ms |
+| Repeat on C | MTU 517, one write, prior ACK, 639 ms |
+| Before reconnection | Height 90, paid_mask=0, 9 CRX still locked |
+| C reconnects first | Automatic submission observed after 2.19 s before manual sync. One transaction in block 93 |
+| Reconciled | paid_mask=4, zero locked, 5 CRX refunded. Balances A, B, C ended at 5.999995, 9.999999 and 13.999998 CRX from initial 10 each |
 
-[Трасса GATT](benchmarks/android-35-gatt.txt) содержит вывод теста с
-заменой публичных ID. У [четырёх валидаторов](benchmarks/block-93.txt)
-совпали хеши на высоте 93. Время на телефонах сравнивается только по
-локальным монотонным часам. Интервалы успешных сеансов исключают предыдущую
-сорванную попытку. 2,19 с — один замер на хосте с опросом каждые полсекунды
-и запуском Activity перед восстановлением сети. Это не гарантированный срок
-фоновой доставки. В отдельном первом опыте с двумя AVD прямой путь на 1 CRX
-также дал один кредит. Он выполнен на промежуточной сборке.
+The [historical trace](https://github.com/dojlidagleb-hub/centrium-l1/blob/d7409a18a0d401465bc68d49fc188c3946367cf7/docs/benchmarks/android-35-gatt.txt) redacts public IDs. [Four nodes](benchmarks/block-93.txt) agreed at height 93. Session times use each device's own monotonic clock and exclude prior failures. The 2.19 s observation used 0.5 s host polling with the Activity launched before reconnection. It is a single sample, with no delivery deadline guarantee. An earlier two-AVD 1 CRX direct trial also yielded one credit.
 
-Через интерфейс приложения проверены экран плана с распределённым залогом
-и сохранение «Журнал» → «Экспорт .txt» через системный диалог. В локальном
-файле 39 строк событий и строка заголовка. Журнал хранит в памяти процесса
-последние 512 событий. Важные доказательства и намерения хранятся отдельно.
+UI checks covered a partially released plan and saving **Log → Export .txt** via the system picker. The file had 39 event rows and one header. The in-memory log retains the latest 512 events. Durable proofs and intents live separately.
 
-## 4. Размеры и скорость
+## 4. Bytes and performance
 
-Путь занимает \(38+32h\) байт, сообщение оплаты \(122+32h\).
-Счёт занимает 117, подтверждение 100, заголовок каждого фрагмента 8 байт.
+A path is $38+32h$ bytes and a payment is $122+32h$. Invoice size is 117, ACK size 100 and each fragment header 8 bytes.
 
-| Переходы | Путь, Б | Оплата, Б | Записей при MTU 23 / 247 / 517 | Все значения ATT при MTU 23 / 247 / 517, Б |
+| Hops | Path bytes | Payment bytes | Writes at MTU 23 / 247 / 517 | All ATT values at MTU 23 / 247 / 517, bytes |
 |---:|---:|---:|---|---|
 | 1 | 70 | 154 | 13 / 1 / 1 | 475 / 379 / 379 |
 | 2 | 102 | 186 | 16 / 1 / 1 | 531 / 411 / 411 |
 | 3 | 134 | 218 | 19 / 1 / 1 | 587 / 443 / 443 |
 | 11 | 390 | 474 | 40 / 3 / 1 | 1011 / 715 / 699 |
 
-В таблицу не входят служебные запросы ATT, реклама, поиск, повторная
-передача и пакеты нижних уровней. Подписи Ed25519 и ML-DSA-65 оплачиваются
-на этапе L1. Полная транзакция предъявления для пяти переходов — 3631 байт.
+The table excludes ATT control requests, advertising, discovery, retransmission and lower-layer packets. L1 pays the Ed25519 and ML-DSA-65 cost. A complete five-hop presentation transaction occupies 3,631 bytes.
 
-[Бенчмарк Rust](benchmarks/frontier-linux-amd64.jsonl) собран в режиме
-release для Linux x86-64, Docker с четырьмя vCPU на AMD Ryzen 7 9800X3D.
-Блок из 36 предъявлений, шесть планов по шесть вершин, 127 068 байт
-транзакций, 4 029 600 gas. Проверка блока на прогретой базе дала p50
-36,89 мс и p95 43,06 мс. С записью состояния в redb на подготовленных
-копиях p50 40,14 мс и p95 45,91 мс. Среднее 41,32 мс на пакет соответствует
-**871 предъявлению/с** для данной локальной операции. В эту цифру не входят
-сетевой консенсус, ожидание блока, первичная выдача планов и конкурирующие
-пользователи. Она не характеризует TPS сети. Методика и другие выборки
-приведены в [статье](WHITEPAPER.md#71-воспроизводимый-срез).
+The [Rust benchmark](benchmarks/frontier-linux-amd64.jsonl) ran a Linux x86-64 release build in Docker with four vCPUs on an AMD Ryzen 7 9800X3D. One block contained 36 presentations across six plans with six vertices each, 127,068 transaction bytes and 4,029,600 gas. Warm block verification p50/p95 was 36.89/43.06 ms. With redb commit on separate prepared copies it was 40.14/45.91 ms. A mean 41.32 ms per batch gives **871 presentations/s for this local operation**. It excludes network consensus, block waits, provisioning and competing users. Do not present it as network TPS. See the [method](WHITEPAPER.md#71-reproducible-measurements).
 
-[Инструментальные замеры](benchmarks/android-35-keystore.txt) выполнены
-отдельно на одном AVD с программными ключами. После двух разогревов
-каждое действие измерено 25 раз, кроме гибридной операции с 12 повторами.
+[Separate instrumented measurements](benchmarks/android-35-keystore.txt) used one AVD with software keys. After two warm-ups each operation ran 25 times except the hybrid operation with 12 trials.
 
-| Действие Android | p50, мс | p95, мс |
+| Android operation | p50 ms | p95 ms |
 |---|---:|---:|
-| P-256 в Keystore | 1,276 | 1,661 |
-| HMAC в Keystore | 1,151 | 1,441 |
-| Проверка счёта и оплаты, один переход | 0,194 | 0,234 |
-| Проверка ACK | 0,083 | 0,170 |
-| Подписание и самопроверка горячей транзакции | 8,736 | 14,020 |
-| Зашифрованное обновление записи с синхронизацией | 6,560 | 7,338 |
+| P-256 in Keystore | 1.276 | 1.661 |
+| HMAC in Keystore | 1.151 | 1.441 |
+| Verify invoice and payment, one hop | 0.194 | 0.234 |
+| Verify ACK | 0.083 | 0.170 |
+| Sign and self-check hot transaction | 8.736 | 14.020 |
+| Encrypted journal write and sync | 6.560 | 7.338 |
 
-Для воспроизведения на телефоне нужен тот же тест с указанием модели
-и фактического уровня каждого ключа. Во всех измеренных AVD P-256, HMAC
-и AES вернули `Software`. Удалённая аттестация не подтверждена.
+All tested AVDs reported `Software` for P-256, HMAC and AES. No live hardware attestation was established. Repeat with model and actual key levels on a physical device.
 
-## 5. Что устанавливать
+## 5. Distribution
 
-[Сборка и пошаговый опыт](ANDROID.md) описывают подготовку кошельков,
-регистрацию, комиссии, проброс RPC, отключение сети и проверку результатов.
-Пакет кошелька `org.centrium.frontier`, версия `0.2.0-testnet`,
-minSdk 31, targetSdk 35. Нужен только первый файл. Второй предназначен
-для тестовой установки. Оба локальных файла проверены через `apksigner`
-по схеме v2 и подписаны одним отладочным сертификатом.
+Use the [signed 0.4 testnet APK](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.4.0-testnet/Centrium-Frontier-v0.4.0-testnet.apk) and [field guide](ANDROID.md). The older 0.2 lab package `org.centrium.frontier` had minSdk 31 and targetSdk 35. Both files below passed v2 signature checks with the same debug certificate. Their hashes describe **historical** artifacts only.
 
-| Артефакт | Размер, Б | SHA-256 |
+| Historical lab file | Bytes | SHA-256 |
 |---|---:|---|
-| `Centrium-Frontier-debug.apk` | 32 477 060 | `a2ca624c6c338bc06788cf652ed62557d850172ec1b0a0e0d86f1ec3f46d6bc5` |
-| `Centrium-Frontier-androidTest.apk` | 854 998 | `737f67bb9f3483419d64bd2bb7be88931bb375dc97b3a3f98a5a5b171fe3da9a` |
+| `Centrium-Frontier-debug.apk` | 32,477,060 | `a2ca624c6c338bc06788cf652ed62557d850172ec1b0a0e0d86f1ec3f46d6bc5` |
+| `Centrium-Frontier-androidTest.apk` | 854,998 | `737f67bb9f3483419d64bd2bb7be88931bb375dc97b3a3f98a5a5b171fe3da9a` |
 
-Эти контрольные суммы относятся к локальной сборке. Другой отладочный ключ
-или порядок упаковки могут изменить файл. Сами APK, ключ подписи, данные
-приложения и файлы крана исключены из Git. Для GitHub Actions задана загрузка
-обоих пакетов как одного артефакта. Временные валидаторы и эмуляторы после
-опыта остановлены.
+Different debug keys or packaging order can change hashes. Git excludes APKs, private signing material, wallet data and faucet files. CI uploads two debug packages together. The release APK is signed separately. The four 0.4 release files were downloaded from GitHub and matched local SHA-256 values. The downloaded APK passed v3 signature and alignment checks.
 
-## 6. Границы, при которых результат остаётся верным
+## 6. Scope and outstanding risks
 
-1. **Ограниченная передача.** Не более 11 переходов, заранее известные
-   участники, одна входящая позиция на счёт в плане. В звезде из k адресатов
-   номинала v нужен весь kv. Один посредник может разрешить несколько
-   исходов при компрометации. Спонсор рискует полным подписанным залогом.
-2. **Срок и связь.** Без своевременного включения нет обещания выплаты.
-   Требуются корректный финализированный снимок, достаточная комиссия и
-   честный получатель с нераскрытой исходящей строкой. Неявка подписанта
-   задерживает весь план. Бесконечная изоляция и цензура не устраняются.
-   Телефон доверяет RPC, самостоятельно не проверяет Simplex и доказательство
-   включения состояния.
-3. **Железо и человек.** Копирование устройств не нарушает верхнюю границу
-   обязательств L1. Откат журнала кассира может привести к двойной выдаче
-   товара. Утеря телефона может уничтожить путь. Даже действующая
-   аттестация P-256 не удостоверяет другие ключи, приложение, состояние
-   диска или отсутствие будущего компрометирования.
-4. **Ключи и приватность.** Операции L1 используют гибридные подписи.
-   P-256 и X.509 классические. Граф, номиналы и предъявленные рёбра
-   публичны, UUID связан с планом, конфиденциальность BLE-содержимого
-   на уровне приложения отсутствует. Горячие ключи и SLH-DSA программные,
-   зашифрованы под AES на том же телефоне. В Android нет независимой
-   холодной копии, интерфейса восстановления и биометрической авторизации.
-5. **Масштаб и эксплуатация.** Перебор экспоненциальный с жёстким лимитом.
-   Сохраняются окончательные записи. Нужно исследовать рост реестра,
-   стоимость обработки корня, доступность RPC и восстановление после сбоя
-   между отдельными хранилищами базовой ноды. Независимый аудит, проверка
-   на публичной сети и миграция действующей сети не выполнялись.
+1. **Bounded transfers.** At most 11 hops, known participants and one position per account per plan. A star with k recipients of value v requires kv. A compromised intermediary can authorize multiple outcomes. A sponsor risks the entire signed reserve.
+2. **Deadline and availability.** Payment requires timely inclusion, an authentic finalized snapshot, sufficient fee and an honest recipient that keeps its outgoing openings private. A missing registrant can stall the plan. The original 0.2 wallet trusted RPC. Pinned 0.3+ wallets verify positive Simplex plan proofs but still rely on RPC for tip, account balance, fees and availability.
+3. **Hardware and operator.** Copies cannot exceed the L1 cap. Register rollback can cause duplicate physical delivery. Losing a phone may destroy a path. Even valid P-256 attestation cannot certify other keys, app, disk state or freedom from later compromise.
+4. **Keys and privacy.** L1 uses hybrid signatures. P-256 and the supported X.509 chain are classical. Graph, denominations and presented edges are public. The discovery UUID is plan-linked. There is no application-layer BLE confidentiality. Hot and SLH-DSA keys are software keys wrapped by AES on the same phone. There is no independent Android cold backup, recovery interface or biometric authorization.
+5. **Scale and operations.** Enumeration is exponential with a hard cap. Closed records accumulate. Study ledger growth, state-root cost, RPC availability and recovery between distinct base-node stores. Public source distribution is separate from deployment of a public value network. No live migration, independent audit or public monetary network trial has taken place.
 
-### Что остаётся проверить на физических устройствах
+### Physical field work still required
 
-- Установить кошелёк на два выделенных смартфона, записать модели, версии
-  и уровни Keystore. Сопоставить с результатом проверки цепочки Google
-  на реальной дате. Повторить с TEE и StrongBox при наличии.
-- Подготовить один план на 1 CRX, проверить оба снимка, отключить USB и
-  все сети, кроме Bluetooth. Выполнить оплату, оборвать связь в разных
-  точках и повторить. Зафиксировать MTU, статусы обеих ролей, выдачу
-  ровно одной квитанции и отсутствие повторного кредита.
-- Восстановить сеть на одном устройстве. Измерить задержку WorkManager
-  при включённом экране, энергосбережении и Doze. Сравнить поведение
-  в эфире при помехах, расстояниях и смене ролей. Измерить энергозатраты.
-- С третьим устройством повторить цепочку 9→4, включая опыт с пропуском H.
-  Сверить остатки, комиссию и журналы с [критериями полевого теста](ANDROID.md).
+- Install on two dedicated phones, record models, versions and Keystore levels and compare with Google's chain check at real time. Try TEE and StrongBox where available.
+- Prepare a 1 CRX plan. Check both snapshots, unplug USB and disable all networks except Bluetooth. Pay, interrupt at several points and retry. Record MTU and both roles. Require one persisted receipt and no duplicate credit.
+- Restore one phone's internet. Measure WorkManager delay with screen on, battery saver and Doze. Compare interference, distances and reversed roles. Measure energy.
+- With a third phone repeat 9 → 4 including a missed H. Reconcile balances, fees and journals using the [field criteria](ANDROID.md).
 
-До такой проверки результат остаётся исследовательской реализацией для
-тестовой сети.
+Until those tests and review are complete, treat this as a research testnet.

@@ -1,577 +1,234 @@
 # Centrium Frontier v1
 
-## Точный резерв для офлайн-передачи с ветвлением и слиянием
+## Exact collateral for offline transfers with branching and merging
 
-Исследовательская спецификация тестовой сети · 16 декабря 2026 года
+Testnet research specification · 16 December 2026
 
-**Аннотация.** У двух изолированных покупателей могут быть неразличимые
-копии одного остатка. Мы ограничиваем допустимые маршруты публичным графом,
-позволяем всем плательщикам разветвляться и меняем вопрос. Какова минимальная
-сумма, которая покрывает любой одновременно возможный набор конечных
-требований? Для правила «отправивший уступает» ответом служит максимум веса
-внешней границы множеств, связных из корня. После каждого нового доказательства
-можно заменить максимум условным, немедленно оплатить неизменяемые стоки и
-освободить разницу. Для 12 участников требуется рассмотреть не более 2048
-масок. Дополнительный переход занимает 32 байта в переносимом доказательстве.
-За это участники один раз публикуют свои обязательства до отключения.
+**Abstract.** Two disconnected spenders can hold indistinguishable copies of a balance. We bound permitted routes with a public graph and allow every payer to fork. What is the least sum that covers any simultaneously possible set of terminal claims? Under a rule where forwarding relinquishes a claim, the answer is the maximum weight of the outward boundary of a root-connected set. Each additional proof permits a conditional maximum, immediate payment to irrevocable sinks and a refund of the difference. Twelve participants require at most 2,048 candidate masks. Each extra hop adds 32 bytes to a carried path. The tradeoff is a one-time publication of participants' commitments before going offline.
 
-### Область новизны (Novelty Claim)
+### Novelty claim
 
-Проверяемое предложение состоит в соответствии между тремя объектами —
-множеством одновременных платежей при полном копировании плательщиков,
-внешней границей корневого подграфа и условным резервом, который можно
-монотонно уменьшать по наблюдаемым источникам рёбер. Важная часть
-соответствия состоит в достижимости нижней оценки и при слиянии ветвей.
-Отсюда следуют исполнимые правила досрочной оплаты и возврата без доверия
-к порядку получения сообщений. Это ограниченная постановка задачи
-предварительного финансирования, применимая, например, к известной группе
-торговцев на ярмарке. Она не даёт универсальных анонимных наличных.
+The testable proposal is a correspondence between simultaneous payouts with fully copyable payers, the outward boundary of a rooted subgraph and a conditional reserve that decreases monotonically as edge sources become known. Its lower bound is attainable even when branches merge. This gives executable early-payment and refund rules independent of message arrival order. Potential applications include a known group of merchants at a fair. The setup restricts counterparties and reveals the plan.
 
-| Подход | Что заменяет связь с реестром в момент покупки | Граница выплаты при множественном копировании |
+| Approach | What substitutes for a ledger connection at purchase | Payout boundary under copying |
 |---|---|---|
-| Chaum–Fiat–Naor, Brands, CHL, Bauer–Fuchsbauer–Qian | Локальная проверка и последующее выявление | Идентификация сама по себе не является обеспечением |
-| PayOff, SE-протоколы, IVM, e-CNY, Crunchfish | Аппаратная граница, ограничения продукта, сверка | Зависит от модели реализации и внешнего регресса |
-| Polaris, Tourbillon | Методика управления риском либо эксперимент со слепыми подписями | Общая теорема возмещения при клонировании не заявлена |
-| PayWord, Cashu, делимые и пороговые деньги | Односторонняя цепь либо проверяемая монета | Требуются учёт расхода или условия продавца |
-| Lightning, Ark, Mercury, BitVM, Teechain | Канал, оператор, оспаривание либо TEE | Другие требования к связи, времени и доверенной памяти |
-| Brick, Snappy, Nirvana, RRTE | Комитет, наблюдатели и/или обеспечение | Доступность инфраструктуры входит в протокол |
-| Overdraft, OGP | Репутация либо залог с ограничением выплат | Допускается риск или пропорциональное распределение |
-| Nova, HyperNova, ProtoStar, Sangria | Сжатие доказательства вычисления | Самостоятельного условия уникальности расхода нет |
-| **Frontier** | Предоплаченная область адресатов и раскрываемые рёбра | Полный номинал каждому своевременному терминалу, максимум ровно \(C\) |
+| Chaum–Fiat–Naor, Brands, CHL, Bauer–Fuchsbauer–Qian | Local checks and later detection | Identification alone cannot fund claims |
+| PayOff, secure-element protocols, IVM, e-CNY, Crunchfish | Hardware boundary, product limits, reconciliation | Depends on implementation assumptions and external recourse |
+| Polaris, Tourbillon | Risk methodology or blind-signature experiment | No general compensation theorem for cloning |
+| PayWord, Cashu, divisible and threshold e-cash | One-way chain or verifiable coin | Spent-state or merchant conditions needed |
+| Lightning, Ark, Mercury, BitVM, Teechain | Channel, operator, dispute or TEE | Different connectivity, timing and trusted memory requirements |
+| Brick, Snappy, Nirvana, RRTE | Committee, observers and/or collateral | Infrastructure availability forms part of the protocol |
+| Overdraft, OGP | Reputation or capped collateral | Risk or proportional payout allowed |
+| Nova, HyperNova, ProtoStar, Sangria | Computational proof compression | No independent spend uniqueness guarantee |
+| **Frontier** | Prefunded recipient domain and edge openings | Full face value per timely terminal with exact maximum $C$ |
 
-Ссылки, различия внутри групп и метод поиска приведены в
-[подробной матрице](STATE_OF_THE_ART.md). Одноразовые раскрытия, алгоритмы
-на графах, объединение множеств и депонирование известны. Мы не доказываем
-библиографический приоритет. Ближайшее комбинаторное понятие — максимальный
-вес листьев корневого исходящего дерева без требования остовности. Для
-заданного множества внутренних вершин можно присоединить все его внешние
-соседи как листья. Внутренние вершины без выбранных детей могут стать
-дополнительными листьями. Обратная оценка получается из множества внутренних
-вершин любого такого дерева. Требовать остовность для неодинаковых номиналов
-ошибочно. В цепи с весами 9 и 4 остановка до последней вершины даёт 9.
+See the [detailed comparison](STATE_OF_THE_ART.md) for links, distinctions within groups and search methodology. One-time openings, graph algorithms, set union and escrow are known. The correspondence is a research claim with no assertion of bibliographic priority. The nearest combinatorial object is a maximum-weight leaf set of a rooted out-tree without a spanning requirement. For fixed internal vertices, attach all outward neighbors as leaves. Internal vertices without selected children can become additional leaves. The converse bound follows from the internal vertices of any such tree. Requiring a spanning tree would fail with unequal weights. A chain weighted 9 and 4 yields 9 if it stops early.
 
-## 1. Модель и контракт
+## 1. Model and contract
 
-Сеть имеет финализируемую цепь с однозначным порядком блоков и транзакций,
-согласованной высотой и детерминированным переходом. Допускаются задержки,
-цензура, произвольные обрывы BLE, запись и повтор всего трафика. У противника
-есть все секреты и снимки любого числа нечестных клиентов. Его устройства
-сговариваются и создают произвольное число идентичностей. Конечный честный
-участник контролирует свой аккаунт, не раскрывает свои исходящие разрешения,
-проверяет подлинный финализированный снимок и обслуживает один слот
-атомарно. Утрата или восстановление его собственной кассовой базы позволяет
-отдать два товара за один слот. Лимит L1 от этого не меняется.
+Assume a finalized chain with unambiguous block and transaction order, agreed height and deterministic execution. Allow delays, censorship, arbitrary BLE failures, recording and replay. The adversary controls all secrets and snapshots of any number of dishonest clients, can collude and create arbitrarily many identities. An honest terminal controls its account, never discloses outgoing authorizations, checks an authentic finalized snapshot and serves one slot atomically. Losing or restoring that recipient's register can permit two physical deliveries for one slot. The L1 cap stays fixed.
 
-В Android 0.3 при заранее закреплённом комитете клиент принимает снимок
-плана только после [проверки CFW1](RECEIPTS.md). Она связывает лист CFS1
-с заголовком и голосами Finalize. В остальных режимах кошелька чтение
-плана опирается на доверенную ноду через HTTPS либо локальный ADB reverse.
-Проверка не доказывает свежесть блока, баланс счёта или отсутствие плана.
-Компрометация RPC может скрыть закрытие или сорвать доставку. Запись на L1
-всегда проверяется валидаторами.
+In Android 0.3 and later, a wallet with a pre-pinned committee accepts a plan snapshot only after [CFW1 verification](RECEIPTS.md) binds the CFS1 leaf to the header and Finalize votes. Unpinned wallets rely on a trusted node over HTTPS or local ADB reverse. Proofs cannot establish tip freshness, a balance or plan absence. A compromised RPC can conceal closure or block delivery. Validators check writes in every mode.
 
-План \(P=(chain,nonce,H,C_0,G,w)\) фиксирует упорядоченные различные аккаунты
-\(0,\ldots,n-1\), корень 0, \(2\le n\le12\), рёбра только \(i<j\) и достижимость
-всех вершин из 0. Для \(i>0\) номинал \(0<w_i\le1000\) CRX, \(w_0=0\).
-На некорневом ребре \(w_j\le w_i\). Передача на меньшую сумму окончательно
-уступает **всю** прежнюю позицию. Разница освобождается владельцу резерва,
-сдачи посреднику нет. Владелец подписывает весь граф и точный максимум
-\(0.001\le C_0\le1000\) CRX, понимая, что сговор может выбрать все разрешённые
-ветви. Это отдельное делегирование расхода. Оно не создаёт контакты и не
-наследует отмену Pending. Чтобы делегировать больше, понадобятся новые
-планы и новые подтверждения. Система не ограничивает суммарную потерю
-при захвате всего аккаунта за бесконечное время.
+A plan $P=(chain,nonce,H,C_0,G,w)$ fixes ordered distinct accounts $0,\ldots,n-1$ with root 0, $2\le n\le12$, edges only from smaller to larger indices and every vertex reachable from 0. For $i>0$ the denomination satisfies $0<w_i\le1000$ CRX and $w_0=0$. Non-root edges require $w_j\le w_i$. A transfer for less relinquishes the **whole** earlier position. The difference returns to the reserve owner as liability falls. Intermediaries receive no change. The owner signs the whole graph and exact maximum $0.001\le C_0\le1000$ CRX knowing that collusion can exercise every branch. This separate spending delegation creates no contacts and has no Pending cancellation. Higher delegation requires new plans and confirmations. There is no aggregate bound for a fully compromised account over unlimited time.
 
-Одну строку каждого участника фиксирует его активный гибридный ключ.
-После фиксации всех строк план готов. Каждая вершина вправе один раз
-принять требование к своему аккаунту или передать его дальше. Клон может
-выдать любое число разрешений. Всегда оплачивается максимум один номинал
-одной вершины. Заявка должна войти в финализируемый блок с высотой **строго
-меньше H**. Очередь mempool или ответ GATT такой гарантии не даёт.
+Each participant's active hybrid key authorizes one row. All rows must be committed before activation. A vertex has one slot to receive a claim or forward it. Clones may give multiple authorizations but L1 pays at most one face value per vertex. A claim must enter a block that finalizes at height **strictly less than H**. A mempool entry or GATT response cannot guarantee that.
 
-## 2. Математическое ядро
+## 2. Mathematical core
 
-Пусть \(N^+(S)=\{j:\exists i\in S,\ (i,j)\in E\}\),
-\(\partial S=N^+(S)\setminus S\), \(w(S)=\sum_{j\in S}w_j\).
-Множество S допустимо, если оно содержит корень и каждая вершина S
-достижима из него в индуцированном \(G[S]\). В топологическом порядке
-достаточно проверить \(S\setminus\{0\}\subseteq N^+(S)\). Действительно,
-обратная цепь строго убывает и может закончиться только в корне.
+Write $N^+(S)=\{j:\exists i\in S,\ (i,j)\in E\}$, $\partial S=N^+(S)\setminus S$ and $w(S)=\sum_{j\in S}w_j$. Call S feasible if it contains the root and every vertex in S is reachable from the root inside $G[S]$. In topological order it suffices to check $S\setminus\{0\}\subseteq N^+(S)$. Following predecessors strictly decreases indices and can terminate only at the root.
 
-Состояние предъявления \(F\subseteq E\) есть объединение проверенных
-путей из 0. Положим
+A presentation state $F\subseteq E$ is a union of verified paths from 0. Define
 
-\[
- I(F)=\{0\}\cup tails(F),\qquad
- T(F)=heads(F)\setminus I(F),\qquad
- D(F)=T(F)\cap\{v:\deg^+_G v=0\}.
-\]
+$$
+I(F)=\{0\}\cup \operatorname{tails}(F),\quad
+T(F)=\operatorname{heads}(F)\setminus I(F),\quad
+D(F)=T(F)\cap\{v:\deg^+_G v=0\}.
+$$
 
-Резерв полной ответственности и остаток блокировки до H равны
+The full liability and the balance locked before H are
 
-\[
- C(I)=\max_{S\text{ допустимо},\, I\subseteq S} w(\partial S),
- \qquad C_0=C(\{0\}),\qquad L(F)=C(I(F))-w(D(F)).
-\]
+$$
+C(I)=\max_{S\text{ feasible},\,I\subseteq S}w(\partial S),\quad
+C_0=C(\{0\}),\quad L(F)=C(I(F))-w(D(F)).
+$$
 
-**Лемма 1.** \(I(F)\) допустимо, \(T(F)\subseteq\partial I(F)\).
-У каждого источника есть предъявленный путь до него. Все предшествующие
-вершины на этом пути также источники. Последнее ребро пути в любой
-терминал пересекает требуемую границу. Отсюда сразу \(w(T(F))\le C(I(F))\).
+**Lemma 1.** $I(F)$ is feasible and $T(F)\subseteq\partial I(F)$. Each source has an observed prefix. All preceding vertices along it are sources too. The last edge reaching a terminal crosses the required boundary. Therefore $w(T(F))\le C(I(F))$.
 
-**Теорема 1. Точность предварительного обеспечения.** В модели без внешнего
-взыскания, с произвольным числом копируемых отправителей, для всех честно
-подготовленных строк и описанного правила выплат \(C_0\) достаточно и
-необходимо в худшем случае.
+**Theorem 1. Exact initial collateral.** Under the stated payout rule with honestly prepared rows, no external recourse and arbitrarily many copyable senders, $C_0$ is necessary and sufficient in the worst case.
 
-*Доказательство.* Достаточность следует из леммы. Возьмём допустимое S,
-достигающее максимума. Выберем корневое дерево путей внутри S и добавим
-по одному входящему ребру из S к каждой вершине \(\partial S\).
-Контролирующий участников S противник распространяет подходящие префиксы
-и предъявляет пути к каждому внешнему соседу. Эти соседи могут быть
-одновременно честными и не отправлять ничего дальше. Если часть выбранных
-внутренних вершин не использована, оценка не уменьшается. Покрытие меньше
-\(w(\partial S)\) не выполняет хотя бы одно обещание. Для пустой границы
-утверждение тривиально. □
+*Proof.* Sufficiency follows from the lemma. Choose a maximizing feasible S. Take a rooted tree of paths inside S and add one incoming edge from S for every member of $\partial S$. An adversary controlling members of S distributes the appropriate prefixes and presents paths to every external neighbor. Those neighbors can all be honest and decline to send further. Unused internal vertices do not weaken the bound. Less than $w(\partial S)$ fails at least one promise. An empty boundary is trivial. □
 
-**Теорема 2. Условная точность.** После F максимальная будущая суммарная
-выплата равна \(C(I(F))\) в модели, допускающей компрометацию всех
-необходимых посредников и открываемость их обязательств. Для любого
-продолжения \(F'\supseteq F\) множество источников может только вырасти.
-Лемма 1 даёт верхнюю оценку. Для нижней добавим к F пути из предыдущего
-доказательства для максимизатора \(S\supseteq I(F)\). Прежние рёбра не
-могут исходить из \(\partial S\). Все вершины границы по-прежнему терминалы.
-Прежние получатели, оказавшиеся внутри S, могут уступить право. Если
-участник уничтожил ключ или намеренно записал неоткрываемое обязательство,
-точный достижимый максимум может стать меньше. Без доказательства этого
-обстоятельства консенсус сохраняет безопасную верхнюю границу. □
+**Theorem 2. Exact conditional collateral.** After F, maximum eventual aggregate payment equals $C(I(F))$ if all needed intermediaries can be compromised and can open their commitments.
 
-**Следствие.** При \(F\to F'\) немедленно платим новым вершинам
-\(D(F')\setminus D(F)\) и возвращаем корню \(C(I(F))-C(I(F'))\).
-У стока не бывает исходящего ребра, поэтому \(D(F)\subseteq D(F')\).
-Оба списания неотрицательны, их сумма равна \(L(F)-L(F')\).
-При закрытии платим \(T(F)\setminus D(F)\) и возвращаем
-\(C(I(F))-w(T(F))\). Каждая единица исходного залога имеет ровно один
-исход. Тождество
-\(C_0=\text{оплачено}+\text{возвращено}+\text{заблокировано}\)
-выполняется на каждом шаге. Для заданного набора включённых до H путей
-объединение ассоциативно, коммутативно и идемпотентно. Итоговые **валовые**
-выплаты и возврат не зависят от порядка. История промежуточного высвобождения,
-набор принятых избыточных транзакций, комиссии, nonce и корень всего реестра
-могут различаться.
+*Proof.* Every continuation $F'\supseteq F$ can only enlarge the source set. Lemma 1 gives the upper bound. For the lower bound, add the paths from the preceding proof for a maximizer $S\supseteq I(F)$. No original edge leaves a member of $\partial S$. Every boundary vertex remains a terminal. Prior recipients inside S can relinquish their claims. Destruction of a key or an intentionally unopenable commitment can reduce the reachable maximum. Without evidence to that effect, consensus keeps the safe upper bound. □
 
-**Максимальность немедленных выплат.** При неизменном правиле расчёта
-стоки из D — в точности те вершины, которые уже сейчас можно необратимо
-оплатить во всех продолжениях. Любая такая вершина лежит в T, поскольку
-продолжение без новых рёбер допустимо. Если из неё есть выход v→u,
-добавление этого ребра к предъявленному префиксу допустимо и исключает v
-из T. Это доказывает необходимость, а достаточность следует из монотонности
-D. Теорема 2 также даёт максимальный безусловный возврат. Оставить меньше
-чем \(C(I)-w(D)\) означает не покрыть какое-то продолжение.
+**Corollary.** On transition $F\to F'$, pay $D(F')\setminus D(F)$ and return $C(I(F))-C(I(F'))$ to the root. A sink has no outgoing edge, so $D(F)\subseteq D(F')$. Both disbursements are nonnegative and sum to $L(F)-L(F')$. On closure pay $T(F)\setminus D(F)$ and return $C(I(F))-w(T(F))$. Every unit of original collateral has exactly one destination. At each step
 
-**Время.** Нижние оценки предполагают возможность доставить предъявления.
-Для оптимального S достаточно добавить по одному пути к каждому члену
-\(\partial S\), т. е. не более \(n-1\) путей. Ветка может заканчиваться
-в нескольких вершинах только через разные копии её префикса. В ситуации,
-когда до H не осталось места для этих записей, модель может завышать
-фактически достижимую сумму. Контракт не прогнозирует загрузку сети и
-сохраняет эту границу до закрытия.
+$$
+C_0=\text{paid}+\text{refunded}+\text{locked}.
+$$
 
-[Модель Lean](../formal/README.md) проверяет равносильность двух условий
-покрытия, точность остатка, критерий неизменяемости, допустимость слияния
-и два тождества баланса. Она работает и с бесконечными отношениями при
-условии существования оптимума. Исполнимый контракт использует конечный DAG.
+For a fixed set of paths included before H, union is associative, commutative and idempotent. Final **gross** payouts and refunds are independent of order. Intermediate releases, redundant accepted transactions, fees, nonces and the overall ledger root may vary.
 
-**Пример.** Рёбра 0→1, 0→2, 1→3, 2→3 и номиналы (0,9,7,4).
+**Maximality of immediate payouts.** Under the unchanged settlement rule, D is exactly the set that can be paid irrevocably now across all continuations. Every such vertex belongs to T because a continuation with no new edge is allowed. If v has an outgoing edge v → u, adding it to the witnessed prefix is feasible and removes v from T. Monotonicity of D gives sufficiency. Theorem 2 yields the largest unconditional refund too. Keeping less than $C(I)-w(D)$ leaves some continuation underfunded.
 
-| Новые пути | Источники с корнем | C | Совокупно оплачено | Заблокировано | Уже возвращено |
+**Time.** Attaining the lower bounds assumes capacity to deliver presentations. For an optimal S, at most n − 1 paths suffice, one per member of $\partial S$. Multiple endings require distinct copies of a prefix. If there is insufficient block space left before H, the reachable liability can be lower. The contract avoids predicting network load and retains the bound until closure.
+
+The [Lean model](../formal/README.md) checks equivalence of the two budget predicates, exact residual collateral, the irrevocability criterion, valid merge and two conservation identities. Its relational results allow infinite relations with the required optimum assumptions. The executable contract uses a finite DAG.
+
+**Example.** Edges 0 → 1, 0 → 2, 1 → 3, 2 → 3. Weights (0, 9, 7, 4).
+
+| New path | Sources plus root | C | Paid so far | Locked | Returned so far |
 |---|---|---:|---:|---:|---:|
-| Нет | 0 | 16 | 0 | 16 | 0 |
-| 0→1 | 0 | 16 | 0 | 16 | 0 |
-| 0→1→3 | 0,1 | 11 | 4 | 7 | 5 |
-| 0→2→3 | 0,1,2 | 4 | 4 | 0 | 12 |
+| None | 0 | 16 | 0 | 16 | 0 |
+| 0 → 1 | 0 | 16 | 0 | 16 | 0 |
+| 0 → 1 → 3 | 0, 1 | 11 | 4 | 7 | 5 |
+| 0 → 2 → 3 | 0, 1, 2 | 4 | 4 | 0 | 12 |
 
-При отсутствии последнего пути, но наличии 0→2, на высоте H участнику 2
-положено 7. Игнорирование последнего пути только потому, что 3 уже получил
-свои 4, изменило бы исход. В цепи с одинаковым весом v нужен v независимо
-от глубины. В звезде с k листьями нужно kv. Для ромба с тремя равными
-номиналами нужно 2v. Пример исключает как универсальный коэффициент
-экономии, так и наивное суммирование всех номиналов.
+If the final path is absent but 0 → 2 is included, vertex 2 receives 7 at H. Ignoring a further path because 3 already received 4 changes the outcome. An equal-weight chain needs v at any depth, a k-leaf star needs kv and a diamond with three equal denominations needs 2v. Neither a universal savings factor nor a naive sum is exact.
 
-### 2.1. Как объяснить спонсору сумму
+### 2.1 Explaining the reserve to a sponsor
 
-`Plan::liability` возвращает минимальную числовую маску максимизатора S,
-маску \(\partial S\) и сумму. Это конструктивное свидетельство нижней
-оценки. Проверяющий самостоятельно пересчитывает максимум для верхней
-оценки. Свидетельство вычисляется локально и не занимает места в BLE.
-Множество S можно ограничить вершинами с исходящими рёбрами. Удаление
-необязательного стока из S сохраняет достижимость остальных и переводит
-его положительный вес на границу. Kotlin перебирает все маски независимо.
+`Plan::liability` returns the numerically smallest maximizing mask S, its boundary mask and the sum. This constructs a witness to the lower bound. A verifier recomputes the maximum independently for the upper bound. The witness takes no BLE space. Enumeration can restrict S to vertices with outgoing edges. Removing an optional sink from S preserves reachability of the others and moves positive weight to the boundary. Kotlin independently enumerates all masks.
 
-**Критерий роста на одном пути.** Пусть \(B(S)=w(\partial S)\).
-Для \(v\in\partial S\) при его включении в S исчезает номинал v
-и добавляются только ещё не покрытые дети. Поэтому
+**Single-path growth criterion.** Write $B(S)=w(\partial S)$. Adding $v\in\partial S$ removes its denomination and adds only previously uncovered children.
 
-\[
- B(S\cup\{v\})-B(S)=w(N^+(v)\setminus(S\cup N^+(S)))-w_v.
-\]
+$$
+B(S\cup\{v\})-B(S)=w(N^+(v)\setminus(S\cup N^+(S)))-w_v.
+$$
 
-Максимальный положительный прирост по всем допустимым S и v достигается
-уже на префиксе **одного** пути к v. Действительно, выберем внутри S путь
-к любому предшественнику v и оставим только его вершины P. Теперь
-\(P\subseteq S\), \(v\in\partial P\), множество уже покрытых детей только
-уменьшилось. Обратная оценка следует из допустимости P. Если положительного
-прироста нет, то \(C(I)=B(I)\) для любого достижимого множества источников I.
-Любое его допустимое расширение получается последовательным добавлением
-вершин границы в топологическом порядке. Если прирост положителен, префикс P
-сам может быть множеством источников пути до v и \(C(P)>B(P)\).
+Any greatest positive gain over feasible S and v is attained already on a prefix of **one** path to v. Inside S choose a path to a predecessor of v and retain only its vertices P. Then $P\subseteq S$, $v\in\partial P$ and previously covered children can only decrease. The opposite inequality follows from feasibility of P. If no gain is positive, then $C(I)=B(I)$ for every reachable source set I. Every feasible extension can be built by adding boundary vertices in topological order. With a positive gain, the prefix P can itself be the source set of a path to v and $C(P)>B(P)$.
 
-Например, для 0→{1,2}, 1→{2,3} и весов 9,7,4 сумма детей #1 равна 11.
-Расширение через #1 добавляет только 4 и убирает 9. Если убрать ребро 0→2,
-те же дети требуют дополнительных 2 сверх первого номинала. Формула
-учитывает пересечение разрешений. Наличие положительного локального
-прироста ещё не означает, что именно начальный резерв больше первой границы.
+For example, with 0 → {1,2}, 1 → {2,3} and weights 9, 7, 4 the children of vertex 1 sum to 11. Extending through 1 adds only 4 while removing 9. Remove 0 → 2 and the same children require 2 more than the first denomination. This accounts for overlapping authorizations. A positive local gain need not make the initial reserve exceed its first boundary.
 
-### 2.2. Почему ограничено число участников
+### 2.2 Why the participant limit matters
 
-Для обобщённого графа без лимитов v1 задача «существует ли граница веса
-не меньше k» NP-полна уже при одинаковых положительных весах и глубине два.
-Приводим адаптацию известного сведения из покрытия множествами для задачи
-о листьях [Bang-Jensen и Gutin, Digraphs, упражнение 9.21](https://www.math.ucdavis.edu/~saito/data/digraphs/bang-jensen-gutin_digraph-book.pdf#page=392).
+For general graphs without v1 bounds, deciding whether a boundary weighs at least k is NP-complete even with unit positive weights and depth two. Adapt the known set-cover reduction for leaf problems in [Bang-Jensen and Gutin, Digraphs, exercise 9.21](https://www.math.ucdavis.edu/~saito/data/digraphs/bang-jensen-gutin_digraph-book.pdf#page=392).
 
-Соединим корень с m множествами, каждое множество с его элементами, всего
-u различных элементов. Универсум покрыт всей семьёй. В оптимизаторе кроме
-корня можно оставить только выбранные множества X. Вес границы равен
-\(m-|X|+|\bigcup X|\). Пусть A — подсемейство, которое уже обязано
-входить в X, а \(\tau_A\) — наименьший размер полного покрытия, содержащего A.
-Тогда \(C(\{0\}\cup A)=m+u-\tau_A\) в единичных номиналах. Чтобы получить
-полное покрытие из X, достаточно добавить по одному множеству на каждый
-непокрытый элемент. Следовательно, минимум суммы размера X и числа пропусков
-равен \(\tau_A\). При пустом A решается обычная задача покрытия. Проверка
-маски полиномиальна. Это свойство масштабируемой математической задачи.
-Реальная нода перебирает не более 2048 масок. [Тесты](../crates/centrium-frontier/tests/adversarial_graph.rs)
-отдельно проверяют формулу для всех 343 покрывающих матриц 3×3 и восьми A
-для каждой, а также критерий роста и достижимость свидетелей.
+Connect the root to m sets and each set to its elements. Their union covers all u elements. A maximizer needs only the root and selected sets X inside. The boundary weight is $m-|X|+|\bigcup X|$. Let A be a mandatory subfamily of X and $\tau_A$ the smallest size of a full cover containing A. Then $C(\{0\}\cup A)=m+u-\tau_A$ in unit weights. From X one can obtain a full cover by adding at most one set per uncovered element. Therefore the minimum of the size of X plus its number of missing elements equals $\tau_A$. Empty A solves ordinary set cover. Checking a mask is polynomial. This hardness concerns the scalable mathematical problem. A node enumerates at most 2,048 masks. [Tests](../crates/centrium-frontier/tests/adversarial_graph.rs) check all 343 covering 3 × 3 matrices and eight choices of A each, the growth criterion and witness reachability.
 
-## 3. Открытия, подлинность и границы доказательства
+## 3. Openings, authenticity and scope
 
-SHA-256, HMAC-SHA-256, ECDSA P-256 с SHA-256, Ed25519 и ML-DSA-65
-используются в стандартных режимах. Контексты ниже — точные ASCII-байты
-без терминатора. Конкатенация обозначена \(\Vert\). Идентификатор
-\(p=\operatorname{SHA256}(\texttt{CFP1}\Vert body)\) есть хеш полных байтов
-плана. Для ребра \(i\to j\)
+We use SHA-256, HMAC-SHA-256, ECDSA P-256 with SHA-256, Ed25519 and ML-DSA-65 in their standard modes. Contexts below are exact ASCII bytes without terminators. Denote concatenation by $\Vert$. The ID $p=\operatorname{SHA256}(\texttt{CFP1}\Vert body)$ hashes the entire plan. For edge $i\to j$,
 
-\[
- x_{ij}=\operatorname{HMAC}_{K_i}(\texttt{CFX1}\Vert p\Vert i\Vert j),
- \quad a_{ij}=\operatorname{SHA256}(\texttt{CFC1}\Vert p\Vert i\Vert j\Vert x_{ij}).
-\]
+$$
+x_{ij}=\operatorname{HMAC}_{K_i}(\texttt{CFX1}\Vert p\Vert i\Vert j),\quad
+a_{ij}=\operatorname{SHA256}(\texttt{CFC1}\Vert p\Vert i\Vert j\Vert x_{ij}).
+$$
 
-\(K_i\) — независимый 256-битный ключ устройства. Допустимы независимые
-равномерные \(x\) при генерации вне Android. Публичная строка содержит
-один P-256 ключ живого обмена и все \(a_{ij}\), по возрастанию j.
-Строка и план защищены штатной подписью L1. Для предъявления нужен x
-каждого ребра. Утечка x разрешает повторное предъявление именно этого
-ребра, поэтому x никогда не экспортируется в журнал. Это предварительно
-авторизованные сообщения из конечного словаря. Универсальной подписи на
-произвольные сообщения за 32 байта здесь нет.
+$K_i$ is an independent 256-bit device key. Independent uniform openings x are also permitted for generation outside Android. The public row contains one P-256 live exchange key and all $a_{ij}$ in increasing j order. L1 signatures protect rows and plan. Presentations require x for each edge. Disclosing x permits resubmission of that particular edge, so the Inspector never exports it. These are preauthorized messages from a finite dictionary. The construction gives no 32-byte general-purpose signature.
 
-**Теорема 3. Неавторизованное ребро.** Для честного владельца строки,
-который не выдавал \(x_{ij}\), при аутентичном снимке вероятность включения
-этого ребра ограничена суммой преимуществ при подделке авторизации L1,
-коллизии идентификатора, отличении HMAC от PRF и обращении SHA-256 на
-случайном скрытом входе с фиксированным префиксом. Сначала исключим подмену
-подписанных данных и коллизию p. Затем заменим HMAC случайной функцией.
-Результаты на различных парах и планах независимы. Успешное новое раскрытие
-даёт прообраз целевого обязательства. При редукции к одной из m целей
-используется стандартная потеря до множителя m. В идеальной модели случайной
-функции классический перебор для одного 256-битного открытия имеет порядок
-\(2^{256}\), поиск Гровера — \(2^{128}\). Это ориентир сложности, не
-утверждение об уровне стойкости всей системы. Для подписанной квитанции
-живого сеанса дополнительно нужны EUF-CMA P-256, свежесть запроса и отсутствие
-повторно использованного состояния кассира. P-256 и цепь X.509 классические.
+**Theorem 3. Unauthorized edge.** Suppose an honest row holder never releases $x_{ij}$ and snapshots are authentic. The probability of including this edge is bounded by the sum of advantages for forging L1 authorization, colliding a plan ID, distinguishing HMAC from a PRF and inverting SHA-256 at a random hidden input under a fixed prefix.
 
-**Теорема 4. Полное покрытие терминала.** Пусть подтверждён хотя бы один
-путь к v до H, v не разрешил исходящих рёбер и не потерял контроль над
-своей строкой. Тогда с точностью до события из теоремы 3 он принадлежит
-\(T(F)\) до закрытия. Следовательно, он получит \(w_v\) ровно один раз
-даже при компрометации всех предшественников. Плата подателю учитывается
-отдельно. При произвольном компрометировании вообще всех устройств остаются
-теорема 1 как верхняя граница, сохранение эмиссии и однократность кредита
-по индексу. Честность конкретного магазина тогда не определена.
+*Argument.* Exclude substitution of signed data and collisions in p. Replace HMAC with a random function. Outputs for different pairs and plans are independent. A fresh successful opening yields a preimage of the target commitment. Reducing one of m targets to one challenge costs at most a factor m. For one 256-bit opening in an ideal random-function model, the generic classical search scale is $2^{256}$ and the Grover search scale is $2^{128}$. These figures do not rate the entire system. Authentic live session receipts additionally rely on EUF-CMA for P-256, a fresh challenge and no reused cashier state. P-256 and the supported X.509 trust path are classical.
 
-**Ответственность и стимулы.** Два разных открытых ребра одной строки дают
-проверяемый факт ветвления. Маска fork отмечает источники с двумя и более
-разными детьми. Доказательство связывает авторизованный аккаунт и исходящие
-разрешения, не доказывает личность физического виновника или время выдачи.
-Вознаграждения за конфликт нет. Копии могут увеличить ущерб владельца до
-подписанного максимума. Предъявление не даёт ретранслятору права изменить
-адресата. Если для всех посредников \(\sum_{j\in N^+(i)}w_j\le w_i\),
-замена листа его детьми не увеличивает цену ветви, а слияния могут её
-только уменьшить. Наделять посредника более широкой властью следует лишь
-с осознанного согласия владельца. Равновесие честного поведения не заявлено.
+**Theorem 4. Full terminal coverage.** If at least one path to v is included before H, v authorizes no outgoing edge and retains control of its row, then except for the event in Theorem 3 it remains in $T(F)$ until closure. Thus it receives $w_v$ exactly once even with all predecessors compromised. Submission fees are separate. Under complete compromise of every device, Theorem 1 as an upper bound, conservation and one credit per index still hold. There is then no honest merchant to protect.
 
-**Приватность.** Сеть видит граф, суммы, ключи и предъявленные пути. BLE
-наблюдатель может сопоставить p и время встреч. Нераскрытые x скрыты
-при допущениях теоремы 3. Нельзя вывести из этого анонимность участников,
-защиту трафика от анализа или свойство unlinkability.
+**Accountability and incentives.** Two distinct opened edges from one row are verifiable evidence of branching. The fork mask identifies sources with at least two different children. The evidence ties outgoing authorizations to a registered account without identifying the physical actor or time of issue. There is no conflict bounty. Copying can raise the sponsor's loss to the signed maximum. A relayer cannot redirect a credit. If every intermediary satisfies $\sum_{j\in N^+(i)}w_j\le w_i$, replacing a leaf with children cannot increase the branch cost, and merging can only decrease it. Broader authorization deserves the owner's explicit consent. No honest-strategy equilibrium is claimed.
 
-## 4. Каноническое двоичное представление
+**Privacy.** The network learns the graph, amounts, keys and submitted paths. BLE observers can correlate p and encounter times. Unrevealed x remain hidden under Theorem 3's assumptions. These facts imply no anonymity, traffic-analysis resistance or unlinkability.
 
-В Frontier все целые без знака, big-endian, без выравнивания. Нумерация
-с нуля, бит i имеет значение \(2^i\). Теги — 4 ASCII-байта. `bN` означает
-ровно N байтов, `uN` поле из N бит. Никаких неиспользованных байтов или
-неизвестных битов. \(d_i\) — число исходящих рёбер, \(h\) — число
-переходов. Подпись P-256 имеет формат IEEE P1363, 32-байтные r и s
-без знака в сетевом порядке, с каноническим \(s\le\lfloor q/2\rfloor\)
-для порядка q группы. Сжатие точек выключено, ключ имеет вид 04‖X‖Y.
+## 4. Canonical binary representation
 
-| Данные | Точное содержимое слева направо | Длина |
+Frontier integers are unsigned big-endian with no padding. Indexing begins at zero and bit i means $2^i$. Tags are four ASCII bytes. `bN` means exactly N bytes and `uN` means N bits. Reject unknown bits and unused bytes. Let $d_i$ denote out-degree and h the hop count. P-256 signatures use IEEE P1363, unsigned 32-byte big-endian r and s with canonical $s\le\lfloor q/2\rfloor$ for group order q. Keys use uncompressed 04‖X‖Y.
+
+| Item | Exact fields from left to right | Bytes |
 |---|---|---:|
-| План P | CFP1, chain:u64, nonce:u64, H:u64, C₀:u64, n:u8, n × (account:b32, weight:u64, outgoing:u16) | 37+42n |
-| Строка | CFB1, p:b32, i:u8, device:b65, \(d_i\) × a:b32, sig_i:b64 | 166+32dᵢ |
-| Путь | CFR1, p:b32, mask:u16, h × x:b32 в порядке рёбер | 38+32h |
-| Счёт на оплату | CFI1, p:b32, j:u8, challenge:b16, sig_j:b64 | 117 |
-| Оплата | CFM1, challenge:b16, путь, sig_i:b64 | 122+32h |
-| Подтверждение | CFA1, SHA256(полная оплата):b32, sig_j:b64 | 100 |
-| Фрагмент оплаты | offset:u16, total:u16, CRC32:u32, data | 8+len(data) |
+| Plan P | CFP1, chain:u64, nonce:u64, H:u64, C₀:u64, n:u8, n × (account:b32, weight:u64, outgoing:u16) | 37+42n |
+| Row | CFB1, p:b32, i:u8, device:b65, dᵢ × a:b32, sig_i:b64 | 166+32dᵢ |
+| Path | CFR1, p:b32, mask:u16, h × x:b32 in edge order | 38+32h |
+| Invoice | CFI1, p:b32, j:u8, challenge:b16, sig_j:b64 | 117 |
+| Payment | CFM1, challenge:b16, path, sig_i:b64 | 122+32h |
+| Acknowledgement | CFA1, SHA256(complete payment):b32, sig_j:b64 | 100 |
+| Payment fragment | offset:u16, total:u16, CRC32:u32, data | 8+len(data) |
 
-В пути установлены бит 0 и не менее одного другого бита. Путь восстанавливается
-однозначно чтением установленных битов по возрастанию, \(h=popcount(mask)-1\).
-Отсутствующее ребро, неизвестная строка, подмена p и лишние байты приводят
-к отказу. Обязательства проверяются для каждого ребра. У строки CFB1, счёта, оплаты и
-ACK подпись охватывает все предшествующие ей байты своего сообщения.
-В оплате i есть предпоследний, j последний индекс пути. Счёт сверяется с
-заранее выбранным получателем, планом и ключом. Его 128-битный случайный
-вызов фиксируется до рекламы. Подпись оплаты аутентифицирует последнего
-отправителя в конкретной встрече. Для L1 хватает ранее авторизованных
-открытий. Прохожий с полной копией пути может оплатить его доставку, но
-не перенаправить кредит. Такая отделимость транспортной квитанции является
-частью модели угроз.
+A path includes bit 0 and at least one more bit. Scan set bits in increasing order for the unique route, with $h=\operatorname{popcount}(mask)-1$. Reject a missing edge, unknown row, substituted p or extra bytes. Check every edge commitment. For CFB1, invoice, payment and ACK, each signature covers all preceding bytes of its own message.
 
-**Транзакция.** Штатные `chain_id:u64, sender:b32, nonce:u64, fee:u64`
-в big-endian, далее тег операции `0x20`, `len:u16` и ровно len байтов
-CFP1, CFB1 или CFR1. Верхняя граница len равна 541. После тела следует
-`0x01` и 3373 байта подписи. Всего \(3433+len\) байтов. Внешний
-[Wire v3.1.1](../testvectors/README.md) сохраняет little-endian внутри
-пре-хеша, domain=1 и alg=1. Ed25519 подписывает 64-байтный M′. ML-DSA-65
-с пустым контекстом подписывает SHA-512 от ASCII `CENTRIUM-CHAIN-PQ`,
-M′ и первой подписи. Оба алгоритма обязательны. Идентификатор плана
-определяет тело CFP1 с nonce корня, а не случайные байты подписи.
+In a payment i is the penultimate and j the last route index. Check the invoice against the intended recipient, plan and key. Persist its random 128-bit challenge before advertising. A payment signature authenticates the last sender in that meeting. L1 requires the preauthorized openings. A third party with a full copy of the path can pay to deliver it but cannot redirect the credit. This separation between transport receipt and public presentation is explicit in the threat model.
 
-### 4.1. Мобильный аккаунт и доказательство владения
+**Transaction.** Use the existing big-endian `chain_id:u64, sender:b32, nonce:u64, fee:u64`, then operation tag `0x20`, `len:u16` and exactly len bytes of CFP1, CFB1 or CFR1, with len ≤ 541. Append `0x01` and 3,373 signature bytes. Total length is $3433+len$. The outer [Wire v3.1.1](../testvectors/README.md) keeps little-endian fields in its prehash, domain=1 and alg=1. Ed25519 signs the 64-byte M′. ML-DSA-65 with empty context signs SHA-512 of ASCII `CENTRIUM-CHAIN-PQ`, M′ and the first signature. Both algorithms are mandatory. The plan ID derives from CFP1 including the root nonce, independent of signature randomness.
 
-В профиле без опекунов `policy` состоит из `01`, 32 байт открытого Ed25519,
-varint `a0 0f` для длины 1952, 1952 байт открытого ML-DSA-65, 48 байт
-открытого SLH-DSA-SHA2-192s и `00 00`. Итого 2037 байт. Адрес получается
-как SHA-256 от `CRX-ACC` и policy. Отпечаток горячего ключа — первые 32
-байта SHA-512 от `01` и двух открытых горячих ключей без varint.
-В этом абзаце двухзначные числа в моноширинном начертании — hex.
+### 4.1 Mobile account and proof of possession
 
-Для сообщения m пре-хеш M′ равен SHA-512 от конкатенации
-`CENTRIUM-V3.1.1`, нулевого байта, `01`, chain в LE64, `01`, отпечатка,
-длины m в LE32 и самого m. Для регистрации m равно `CRX-POP` и policy,
-для обычной операции это неподписанное тело транзакции. Мобильный
-экспорт регистрации — hex для `01`, policy и пары подписей без
-дополнительного тега, всего 5411 бинарных байт. Кран проверяет доказательство
-и оплачивает отдельную транзакцию создания аккаунта. [Векторы](../test-vectors/README.md)
-содержат все промежуточные значения. Проверку сертификата P-256 и сообщение
-CFD1 описывает [профиль аттестации](ATTESTATION.md).
+The guardian-free `policy` consists of `01`, 32 bytes of Ed25519 public key, varint `a0 0f` for length 1952, 1,952 bytes of ML-DSA-65 public key, 48 bytes of SLH-DSA-SHA2-192s public key and `00 00`, totaling 2,037 bytes. The address is SHA-256 of `CRX-ACC` followed by policy. The hot-key fingerprint is the first 32 bytes of SHA-512 over `01` and both hot public keys without the varint. Two-digit literals in code font in this paragraph are hex.
 
-### 4.2. Хранение и чтение
+For message m, M′ is SHA-512 of the concatenation of `CENTRIUM-V3.1.1`, a zero byte, `01`, chain as LE64, `01`, fingerprint, m length as LE32 and m. At registration m is `CRX-POP` followed by policy. For a normal operation m is the unsigned transaction body. Mobile registration exports hex of `01`, policy and the signature pair without another tag, 5,411 binary bytes. The faucet checks possession and pays for a separate account creation transaction. The [vectors](../test-vectors/README.md) include intermediates. See the [attestation profile](ATTESTATION.md) for P-256 certificate checks and CFD1.
 
-Кодек CFS1 имеет вид `CFS1 || L:u64 || closed:u8 || size:u16 || P:size`
-и n записей `edges_i:u16 || len_i:u16 || row_i:len_i` в порядке индексов.
-Флаг closed равен 0 или 1. Нулевой len означает отсутствие привязки.
-Для ненулевого len проверяются CFB1, позиция, точка и подпись.
-Помимо ограничений графа и точной длины проверяются достижимость источников
-и пересчитанное L. Максимум для 12 вершин и 66 рёбер равен
-\(15+541+4\cdot12+166\cdot12+32\cdot66=4708\) байтам.
-Закрытая квитанция хранит все маски рёбер с L=0 и пустыми строками.
-Её максимум — 604 байта. Сами x присутствуют в предъявленных транзакциях.
+### 4.2 Storage and reads
 
-| Ключ в meta, префикс ASCII и бинарный суффикс | Значение |
+CFS1 encodes `CFS1 || L:u64 || closed:u8 || size:u16 || P:size` followed by n entries `edges_i:u16 || len_i:u16 || row_i:len_i` in index order. The closed flag is 0 or 1. Zero length means unbound. A nonzero length requires CFB1, position, point and signature checks. In addition to graph and length constraints, check source reachability and recompute L. For 12 vertices and 66 edges the maximum is $15+541+4\cdot12+166\cdot12+32\cdot66=4708$ bytes. A closed record retains the edge masks with L=0 and empty rows, at most 604 bytes. Openings x live in the presentation transactions.
+
+| Meta key with ASCII prefix and binary suffix | Value |
 |---|---|
-| `cf1/live/` и p | Активная запись CFS1 |
-| `cf1/owner/` и аккаунт спонсора | p |
-| `cf1/due/` и H в BE64 | До 16 идентификаторов по 32 байта в порядке открытия |
-| `cf1/closed/` и p | Закрытая запись CFS1 |
+| `cf1/live/` and p | Active CFS1 record |
+| `cf1/owner/` and sponsor account | p |
+| `cf1/due/` and H as BE64 | Up to 16 IDs of 32 bytes each in opening order |
+| `cf1/closed/` and p | Closed CFS1 record |
 
-На H обработчик проходит список в сохранённом порядке, сверяет владельца
-и срок, заменяет каждую активную запись закрытой, удаляет соответствующий
-индекс владельца и в конце удаляет список. История закрытых планов растёт.
-В v1 нет сборщика окончательных квитанций.
+At H the handler walks the saved order, checks owner and deadline, replaces each live record by a closed record, deletes the owner's index and finally deletes the list. Closed plan history grows. There is no v1 collection policy for final receipts.
 
-`crx_getFrontier` принимает один позиционный аргумент p в hex. Неизвестный
-план даёт null. Ответ содержит `id`, `height`, `plan_hex`, `rows` с CFB1
-в hex либо null, `edges`, `ready`, `closed`, `locked`, `refunded`,
-`terminal_mask`, `paid_mask` и `fork_mask`. Высота и запись читаются под
-одной блокировкой. Клиент пересчитывает маски, подписи доступных строк и
-остаток, отвергает откаты и изменение закрытой квитанции. Для текущей
-высоты используется `crx_getFinality` без поля params. Подача идёт через
-`crx_sendTx` с одним аргументом hex. Принятый хеш и номер полосы подтверждают
-только приём в пул.
+`crx_getFrontier` takes one positional argument p in hex. Unknown plans return null. A response includes `id`, `height`, `plan_hex`, `rows` with hex CFB1 or null, `edges`, `ready`, `closed`, `locked`, `refunded`, `terminal_mask`, `paid_mask` and `fork_mask`. Read height and record under one lock. The client recomputes masks, available row signatures and the remaining balance. It rejects rollback and changes to a closed record. Fetch tip via `crx_getFinality` without params. Submit via `crx_sendTx` with one hex argument. A returned hash and lane indicate pool admission only.
 
-## 5. Исполнение L1
+## 5. L1 execution
 
-- **Open.** В блоке b проверяются подлинность, сеть, nonce и аккаунт корня,
-  существование всех аккаунтов, граф, пересчитанный C₀, средства,
-  \(8\le H-b\le604800\), отсутствие другого активного плана у корня и
-  наличие места среди 16 закрытий на H. Создатель не заморожен. Списывается
-  плата, C₀ переводится из balance в locked. План в фазе регистрации.
-- **Bind.** Для i допустима только первая строка от аккаунта i до H.
-  Проверяются уникальная в плане публичная точка, подпись владения устройством, количество и форма обязательств. Замороженный
-  аккаунт не выдаёт новые разрешения. Готовность наступает после последней
-  строки. Замена строки и отмена открытого плана не допускаются.
-- **Present.** Любой аккаунт с действующей горячей подписью и достаточной
-  платой приносит путь до H для готового плана. Вся проверка предшествует
-  списанию. Хотя бы одно ребро должно быть новым. При полностью повторном
-  доказательстве L1 отказывает без изменения nonce и платы. Союз рёбер,
-  выплаты стокам и возврат разницы исполняются одним переходом. Заморозка
-  владельца после авторизации не отменяет обязательства. Получать деньги
-  на замороженный аккаунт разрешено. Замороженный податель может использовать
-  независимого ретранслятора.
-- **Close.** В начале блока H до пользовательских транзакций выплачиваются
-  оставшиеся терминалы, остальные средства разблокируются. При неготовом
-  плане путей нет, весь резерв возвращается. Появляется окончательная запись
-  с результатом. Открытие нового плана создаёт новый p.
-- **Цена.** Единица расчёта \(10^{-9}\) CRX. Пусть f есть min_base_fee
-  (по умолчанию 1000). Минимальная комиссия Open равна \((n+1)f\),
-  Bind и Present стоят не менее f. Сгорает f за транзакцию, остаток
-  зачисляется автору блока, автоматическое закрытие не берёт отдельной платы.
-  Все три операции в Lane 1. Стоимость Frontier с горячей подписью равна 110000 + 20 × len по
-  [limits.rs](../crates/centrium-consensus/src/limits.rs). Квота Lane 0
-  сохранена. Данные записываются в коммитируемую часть redb и учитываются
-  поверх спекулятивного состояния. Общий locked равен сумме Pending и L.
-  Сумма балансов, заблокированного, депозитов и сожжённого равна \(10^{18}\).
+- **Open.** At block b check authentication, network, nonce and root account, existence of all accounts, graph rules, recomputed C₀, available funds, $8\le H-b\le604800$, no other active plan for this root and room among the 16 closures at H. The creator must be unfrozen. Collect the fee, move C₀ from balance to locked and enter registration.
+- **Bind.** Accept only the first row from account i for i before H. Check that the public point is unique in the plan, the device signed the row, and commitment count and format match. Frozen accounts cannot issue new authorizations. The last row activates the plan. No row replacement or plan cancellation is allowed.
+- **Present.** Before H a fee-paying account with a valid hot signature can bring a path for a ready plan. Complete verification before debit. At least one edge must be new. An entirely repeated proof fails without changing fee or nonce. Edge union, sink payouts and release of the difference are one transition. Freezing the owner after authorization cannot cancel the obligation. Frozen accounts can receive funds. Frozen submitters can use an independent relayer.
+- **Close.** At the start of H, before user transactions, pay remaining terminals and unlock the rest. Inactive plans have no presentations and return the whole reserve. Store the final record. A new plan has a new p.
+- **Pricing.** A base unit is $10^{-9}$ CRX. Write f for min_base_fee, default 1,000. Open costs at least $(n+1)f$. Bind and Present cost at least f each. Each transaction burns f and credits the remainder to the block author. Automatic closure charges no extra fee. All three operations use Lane 1. A hot-signed Frontier operation costs 110000 + 20 × len gas in [limits.rs](../crates/centrium-consensus/src/limits.rs). Lane 0 retains its reservation. State enters committed redb storage and participates in speculative overlays. Total locked equals outstanding Pending plus the sum of L. Balances, locks, deposits and burned units sum to $10^{18}$.
 
-**Консенсус.** Кворум и проверка блока остаются в Commonware Simplex
-с гибридной подписью. Для \(n_v=3f_v+1\) валидаторов два кворума
-\(2f_v+1\) пересекаются хотя бы по \(f_v+1\). Одной арифметики пересечений
-недостаточно для доказательства безопасности голосования в разных раундах.
-Работа условна по отношению к safety и eventual liveness базового BFT.
-Новый переход детерминирован для данного префикса, поскольку опирается на
-порядок блока, целочисленные операции, актуальную высоту и канонические
-байты. Обращения к телефону, серверу Google и местным часам не входят в
-проверку блока. Для обновления необходим единый набор правил у валидаторов.
+**Consensus.** Quorums and block verification stay in Commonware Simplex with hybrid signatures. For $n_v=3f_v+1$ validators, two quorums of $2f_v+1$ intersect in at least $f_v+1$ members. That arithmetic alone cannot establish voting safety across rounds. The results assume safety and eventual liveness of the underlying BFT. Given a prefix, the new transition is deterministic because it uses block order, integers, current height and canonical bytes. Block verification never queries a phone, Google or a local clock. All validators must activate the same rules.
 
-## 6. GATT и восстановление
+## 6. GATT and recovery
 
-Сервис конкретного получателя j публикуется с 128-битным UUID. Берутся
-первые 16 байт SHA-256(`CFU1` || p || j:u8) в сетевом порядке. В байте 6
-старший полубайт заменяется на 8, в байте 8 два старших бита заменяются
-на 10₂ (UUIDv8). Индексация с нуля. Это открытый фильтр обнаружения,
-позволяющий наблюдателю сопоставить рекламу с публичным графом.
-Авторизацию обеспечивает проверка подписанного вызова. Характеристики
-сервиса определены следующей таблицей.
+A service for recipient j advertises a 128-bit UUID. Take the first 16 bytes of SHA-256(`CFU1` || p || j:u8) in network order. Set the high nibble of byte 6 to 8 and the two top bits of byte 8 to 10₂, using zero-based indexing (UUIDv8). This public discovery filter lets an observer correlate advertisements with the public graph. Check the signed challenge for authorization.
 
-| Значение | UUID | Свойство |
+| Value | UUID | Property |
 |---|---|---|
 | CFI1 | `27bdf101-30d3-4f4a-aa84-36ac2cb23b21` | Read |
-| фрагменты CFM1 | `27bdf102-30d3-4f4a-aa84-36ac2cb23b21` | Write с ответом |
-| CFA1 | `27bdf103-30d3-4f4a-aa84-36ac2cb23b21` | Read после фиксации |
+| CFM1 fragments | `27bdf102-30d3-4f4a-aa84-36ac2cb23b21` | Write with response |
+| CFA1 | `27bdf103-30d3-4f4a-aa84-36ac2cb23b21` | Read after commit |
 
-Роли — получатель как периферийное устройство, реклама и GATT server,
-плательщик как сканер и GATT client. Первый предоставляет два читаемых
-атрибута (счёт и ACK) и один write-with-response (оплата). Для чтения
-поддерживаются ATT Read Blob и смещения. Дробление записи происходит на
-уровне приложения. CRC-32/ISO-HDLC вычисляется над всей оплатой, число
-кодируется big-endian. Сборка последовательная, начиная с нулевого смещения,
-с постоянными total и CRC и длиной сообщения 154…474. Обрыв сбрасывает
-частичный буфер. Корректность против активного противника обеспечивают
-подписи, проверка вызова и открытий. CRC служит диагностике.
+The recipient advertises as peripheral and GATT server. The payer scans as GATT client. The server provides readable invoice and ACK attributes and accepts payments by write with response. Reads support ATT Read Blob and offsets. The application fragments writes. Compute CRC-32/ISO-HDLC over the entire payment and encode the number big-endian. Assemble sequentially from offset zero with constant total and CRC, for messages of 154–474 bytes. A disconnect drops the partial buffer. Signatures, challenge and openings provide authenticity. CRC serves diagnostics.
 
-1. Получатель фиксирует счёт на диске и включает рекламу. Отправитель
-   выбирает допустимую вершину назначения, сверяет счёт, подписывает
-   CFM1 и **до** отправки первого фрагмента фиксирует неизменяемый исходящий
-   пакет. При пересылке к пути добавляется одно открытие. После фиксации
-   нового назначения для этой позиции уже не выбирают.
-2. Получатель после полной проверки фиксирует путь и квитанцию одной
-   долговечной записью. Только после этого ACK можно прочитать по GATT.
-   Повтор тех же байтов возвращает прежнюю квитанцию. Другой платёж в
-   занятый слот отклоняется. Клиент проверяет подпись и хеш CFM1.
-3. При неопределённом исходе отправитель повторяет с нулевого смещения
-   тот же пакет на исходный счёт. Это восстановление сеанса, без сохранения
-   частичных фрагментов после смерти процесса. Запрещено автоматически
-   отправлять другой платёж только из-за пропавшего ACK.
-4. После восстановления сети путь передаётся подписанной транзакцией,
-   а состояние сверяется с финализированным реестром. Повторный запуск
-   может увидеть уже включённые рёбра. Успех подачи RPC сам по себе не
-   переводит кассу в окончательно оплаченное состояние.
+1. The recipient persists the invoice and advertises. The sender selects an eligible destination, checks the invoice, signs CFM1 and persists the immutable packet **before** sending any fragment. Forwarding appends one opening. After persistence the holder cannot select a different destination for that position.
+2. After full verification the recipient commits path and receipt as one durable record. Only then can a peer read the ACK. An identical replay returns the previous receipt. Another payment in an occupied slot fails. The client checks the signature and CFM1 hash.
+3. With an uncertain outcome, retry the same packet against the same invoice from offset zero. Session recovery never depends on partial fragments surviving process death. A missing ACK cannot authorize an automatic replacement payment.
+4. On reconnection, submit the path in a signed transaction and reconcile with finalized state. A restarted client may see its edges already included. RPC submission success alone never marks a transaction finally paid.
 
-**Теорема 5. Восстановление.** При устойчивых атомарных записях, отсутствии
-отката у честных клиентов, единственном писателе слота и успешной повторной
-передаче существует не более одного принятия на слот. До фиксации входа
-нет положительного ACK. После неё на диске уже есть состояние, достаточное
-для повтора. На стороне отправителя любой переданный префикс следует за
-фиксацией полного сообщения. Индукция по авариям сохраняет эти утверждения.
-Гарантия завершается при наличии достаточного интервала связи и включении
-до H. При бесконечных обрывах, уничтожении телефона или блокировке всех
-подач прогресс не гарантирован. Торговая операция с физическим товаром не
-является частью атомарной записи. Между двумя отдельными файлами redb
-базовой ноды также нет доказанной общей crash-atomicity.
+**Theorem 5. Recovery.** With durable atomic writes, no rollback at honest clients, one writer per slot and successful retransmission, at most one acceptance occurs per slot. Before the incoming commit there is no positive ACK. After commit, disk holds sufficient replay state. On the sender, every transmitted prefix follows commit of the full message. Induction over crashes preserves both facts. Progress requires a long enough connected interval and timely inclusion. Endless failures, device destruction or blocked submissions can prevent progress. Physical delivery is outside the atomic record. Nor has cross-file crash atomicity been proved for the base node's two redb files.
 
-## 7. Сложность и измерения
+## 7. Complexity and measurements
 
-Перебор \(2^{n-1}\) масок с проверкой допустимости и подсчётом границы
-занимает \(O(n2^{n-1})\) времени и \(O(n)\) дополнительной памяти при
-машинных битовых строках. Граф и открытые обязательства занимают
-\(O(n+|E|)\), проверка пути \(O(h)\) хешей после декодирования плана.
-Каждому участнику нужны до \(n-1\) исходящих открытий, одно устройство
-может получать их по мере надобности из HMAC. Единовременная подготовка
-требует n+1 подписанных L1-транзакций. Это существенная цена для одного
-платежа. Существующее построение корня состояния сканирует реестр, поэтому
-время проверки пути нельзя считать полным временем блока.
+Enumerating $2^{n-1}$ masks with feasibility checks and boundary sums takes $O(n2^{n-1})$ time and $O(n)$ extra space for machine-word masks. The graph and public commitments cost $O(n+|E|)$. A path takes $O(h)$ hashes after plan decoding. A participant has at most n − 1 outgoing openings, derivable on demand by HMAC. Preparation requires n + 1 signed L1 transactions, a substantial cost for a single purchase. Current state-root construction scans the ledger, so path verification time is only one part of block cost.
 
-При \(M=MTU\) и \(a=\min(512,M-3)-8\) число записей
-\(k=\lceil(122+32h)/a\rceil\). Объём значений, включая счёт, подтверждение
-и заголовки фрагментов, равен \(117+122+32h+8k+100\) байтам без повторов.
-Число чтений снизу ограничено \(\lceil117/(M-1)\rceil+\lceil100/(M-1)\rceil\).
-Таблица не включает рекламу, поиск служб, ATT-ответы, накладные расходы
-нижних уровней и шифрование канала.
+For $M=MTU$ and $a=\min(512,M-3)-8$, the number of writes is $k=\lceil(122+32h)/a\rceil$. Attribute values including invoice, acknowledgement and fragment headers total $117+122+32h+8k+100$ bytes without retries. Reads require at least $\lceil117/(M-1)\rceil+\lceil100/(M-1)\rceil$ requests. The table excludes advertising, service discovery, ATT responses, lower-layer overhead and channel encryption.
 
-| h | Путь, Б | Оплата, Б | Записи при 23 / 185 / 247 / 517 | Значения целиком при 23 / 247, Б |
+| h | Path bytes | Payment bytes | Writes at 23 / 185 / 247 / 517 | Total value bytes at 23 / 247 |
 |---:|---:|---:|---|---|
 | 1 | 70 | 154 | 13 / 1 / 1 / 1 | 475 / 379 |
 | 3 | 134 | 218 | 19 / 2 / 1 / 1 | 587 / 443 |
 | 11 | 390 | 474 | 40 / 3 / 3 / 1 | 1011 / 715 |
 
-Для смартфона полезна модель
-\(t=t_{scan}+t_{connect}+t_{discovery}+t_{read}+ \sum t_{write,i}
-+t_{verify}+t_{persist}+t_{ack}\), причём время проверки на сервере,
-вошедшее в последний ответ записи, не суммируется дважды. Без измерений
-на конкретном телефоне нет честного численного результата в миллисекундах.
-[Отчёт](FINAL_REPORT.md) отделяет локальные бенчмарки от полевого эксперимента.
-Проверки на конечных примерах не заменяют приведённых доказательств.
+A useful phone timing model is $t=t_{scan}+t_{connect}+t_{discovery}+t_{read}+\sum t_{write,i}+t_{verify}+t_{persist}+t_{ack}$. Count verification already included in the last server write response only once. Device-specific milliseconds require actual measurements. The [report](FINAL_REPORT.md) separates host benchmarks from field work. Finite test examples supplement the proofs.
 
-### 7.1. Воспроизводимый срез
+### 7.1 Reproducible measurements
 
-На тестовом хосте x86-64 с AMD Ryzen 7 9800X3D, четырьмя vCPU Docker
-и Rust 1.100.1 в режиме release получены следующие медианы и p95.
-[Файл измерений](benchmarks/frontier-linux-amd64.jsonl) содержит вывод
-`cargo run --release --locked -p centrium-node --example frontier_bench`.
-Использованы разные этапы одного бенчмарка. Их время не следует складывать.
+Host x86-64 AMD Ryzen 7 9800X3D with four Docker vCPUs, Rust 1.100.1 release profile. The [measurement file](benchmarks/frontier-linux-amd64.jsonl) contains output of `cargo run --release --locked -p centrium-node --example frontier_bench`. Rows describe different benchmark stages. Their costs overlap.
 
-| Проверка | Число выборок | p50 | p95 |
+| Operation | Samples | p50 | p95 |
 |---|---:|---:|---:|
-| Максимум по плотному графу из 12 вершин | 500 | 9,09 мкс | 9,30 мкс |
-| Декодирование того же состояния с проверкой 12 строк | 100 | 1,478 мс | 1,878 мс |
-| Только путь, один переход | 400 | 0,467 мкс | 0,480 мкс |
-| Только путь, 11 переходов | 400 | 1,175 мкс | 1,820 мкс |
-| Подписанные счёт и оплата, один переход | 300 | 230,30 мкс | 304,62 мкс |
-| Горячая подпись L1 | 500 | 237,71 мкс | 263,23 мкс |
-| Проверка блока из 36 предъявлений | 50 | 36,89 мс | 43,06 мс |
-| Проверка такого блока и commit состояния в redb | 24 | 40,14 мс | 45,91 мс |
-| Закрытие шести планов с commit | 24 | 6,16 мс | 7,47 мс |
+| Maximum over a dense 12-vertex graph | 500 | 9.09 µs | 9.30 µs |
+| Decode same state with 12 row checks | 100 | 1.478 ms | 1.878 ms |
+| Path only, 1 hop | 400 | 0.467 µs | 0.480 µs |
+| Path only, 11 hops | 400 | 1.175 µs | 1.820 µs |
+| Signed invoice and payment, 1 hop | 300 | 230.30 µs | 304.62 µs |
+| Hot L1 signature | 500 | 237.71 µs | 263.23 µs |
+| Verify block of 36 presentations | 50 | 36.89 ms | 43.06 ms |
+| Verify that block and commit state to redb | 24 | 40.14 ms | 45.91 ms |
+| Close six plans and commit | 24 | 6.16 ms | 7.47 ms |
 
-Короткие операции измеряются сериями. Время серии делится на число
-повторов, для пути это 50, для расчёта границы 4. Квантили берутся
-по сериям методом ближайшего ранга с округлением вверх. Проверка блока
-повторяет один блок на прогретой небольшой базе. Вариант с commit начинает
-каждый раз с подготовленной отдельной базы. 36 операций на средние
-41,32 мс дают около 871 предъявления в секунду для этой локальной стадии.
-Пропускная способность Simplex по сети из опыта не следует.
+Short operations run in batches. Divide the batch time by repetitions, 50 for paths and four for boundary calculation. Quantiles use nearest rank rounded upward across batches. Block verification repeats one block against a small warm database. The commit variant starts each trial on a separate prepared database. The mean of 41.32 ms for 36 operations gives about 871 presentations per second for **this local stage only**. End-to-end Simplex throughput remains unmeasured by this experiment.
 
-[Отчёт об испытаниях](FINAL_REPORT.md) приводит времена Android Keystore,
-журнала, GATT и включения. Эмуляторы Android 15 работали с программным
-хранилищем и виртуальным радио. Переносить эти числа на физический
-StrongBox или реальную эфирную обстановку нельзя.
+The [test report](FINAL_REPORT.md) includes Android Keystore, journal, GATT and inclusion measurements. Android 15 emulators used software keys and virtual radio. Physical StrongBox and real radio conditions need separate trials.
