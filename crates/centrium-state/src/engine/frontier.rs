@@ -12,7 +12,7 @@ use super::{BlockExecution, StateBatch, StateError, StateStore, TxEffect, verify
 use crate::storage::META_TABLE;
 
 pub(crate) const LIVE: &[u8] = b"cf1/live/";
-const CLOSED: &[u8] = b"cf1/closed/";
+pub(crate) const CLOSED: &[u8] = b"cf1/closed/";
 const OWNER: &[u8] = b"cf1/owner/";
 const DUE: &[u8] = b"cf1/due/";
 

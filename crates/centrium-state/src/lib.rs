@@ -8,6 +8,7 @@ pub mod overlay;
 pub mod params;
 pub mod storage;
 pub mod verify;
+pub mod witness;
 
 pub use engine::frontier::FrontierWatch;
 pub use engine::{BlockExecution, BlockOutcome, TxEffect, TxReceipt};
