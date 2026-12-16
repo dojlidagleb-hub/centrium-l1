@@ -167,9 +167,14 @@ internal class Sender(
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
                 retry("Разрыв GATT · код $status")
             } else if (phase == Phase.CONNECT && newState == BluetoothProfile.STATE_CONNECTED) {
-                radio.show("GATT подключён · запрашиваем MTU 247")
-                stage(Phase.MTU, 3000)
-                if (!gatt.requestMtu(247)) discover(gatt)
+                if (radio.requestLargerMtu && attempt < 3) {
+                    radio.show("GATT подключён · запрашиваем MTU 247")
+                    stage(Phase.MTU, 3000)
+                    if (!gatt.requestMtu(247)) discover(gatt)
+                } else {
+                    radio.show("GATT подключён · кадры для MTU 23")
+                    discover(gatt)
+                }
             }
         }
 

@@ -21,7 +21,7 @@ internal val ackId: UUID = UUID.fromString("27bdf103-30d3-4f4a-aa84-36ac2cb23b21
 internal data class RadioStatus(val running: Boolean = false, val text: String = "Bluetooth в ожидании")
 
 /** One serialized actor per foreground wallet. No disk, crypto or RPC on the UI thread. */
-internal class Radio(val app: Context) {
+internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
     companion object {
         val permissions = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,

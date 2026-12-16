@@ -61,9 +61,10 @@ internal class AndroidDevice private constructor(
     companion object {
         private const val PROVIDER = "AndroidKeyStore"
         private const val PREFIX = "centrium.frontier.v1"
-        private const val EC = "$PREFIX.sign"
-        private const val MAC = "$PREFIX.hmac"
-        private const val AES = "$PREFIX.wrap"
+        private fun aliases(namespace: String): List<String> {
+            require(namespace == PREFIX || namespace.startsWith("$PREFIX.test-"))
+            return listOf("$namespace.sign", "$namespace.hmac", "$namespace.wrap")
+        }
 
         private fun level(read: () -> Int): String = try {
             when (read()) {
@@ -76,18 +77,20 @@ internal class AndroidDevice private constructor(
 
         private fun store() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-        fun load(): AndroidDevice {
+        fun load(namespace: String = PREFIX): AndroidDevice {
+            val (ecAlias, macAlias, aesAlias) = aliases(namespace)
             val ks = store()
-            val signing = requireNotNull(ks.getKey(EC, null) as? PrivateKey) { "Нет ключа подписи" }
-            val mac = requireNotNull(ks.getKey(MAC, null) as? SecretKey) { "Нет HMAC" }
-            val aes = requireNotNull(ks.getKey(AES, null) as? SecretKey) { "Нет AES" }
-            val chain = requireNotNull(ks.getCertificateChain(EC))
+            val signing = requireNotNull(ks.getKey(ecAlias, null) as? PrivateKey) { "Нет ключа подписи" }
+            val mac = requireNotNull(ks.getKey(macAlias, null) as? SecretKey) { "Нет HMAC" }
+            val aes = requireNotNull(ks.getKey(aesAlias, null) as? SecretKey) { "Нет AES" }
+            val chain = requireNotNull(ks.getCertificateChain(ecAlias))
             return AndroidDevice(signing, mac, aes, chain.map { it.encoded }, P256.point(chain.first().publicKey.encoded))
         }
 
         /** For a new wallet only. Never replace a provisioned alias, even after an interrupted setup. */
         @Synchronized
-        fun provision(context: Context, challenge: ByteArray?, log: Trace): AndroidDevice {
+        fun provision(context: Context, challenge: ByteArray?, log: Trace, namespace: String = PREFIX): AndroidDevice {
+            val (ecAlias, macAlias, aesAlias) = aliases(namespace)
             val strong = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
             val ks = store()
             fun create(alias: String, type: String, issue: (Boolean) -> Unit) {
@@ -104,7 +107,7 @@ internal class AndroidDevice private constructor(
                 issue(false)
             }
             fun ec(sb: Boolean, nonce: ByteArray?) {
-                val spec = KeyGenParameterSpec.Builder(EC, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                val spec = KeyGenParameterSpec.Builder(ecAlias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
                     .setIsStrongBoxBacked(sb)
@@ -114,25 +117,25 @@ internal class AndroidDevice private constructor(
                 }.generateKeyPair()
             }
             try {
-                create(EC, "P-256") { ec(it, challenge) }
+                create(ecAlias, "P-256") { ec(it, challenge) }
             } catch (e: Exception) {
                 if (challenge == null) throw e
                 log("KEY", "Создание с аттестацией недоступно · ${e.javaClass.simpleName}")
-                create(EC, "P-256") { ec(it, null) }
+                create(ecAlias, "P-256") { ec(it, null) }
             }
-            create(MAC, "HMAC") { sb ->
-                val spec = KeyGenParameterSpec.Builder(MAC, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+            create(macAlias, "HMAC") { sb ->
+                val spec = KeyGenParameterSpec.Builder(macAlias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                     .setKeySize(256).setDigests(KeyProperties.DIGEST_SHA256).setIsStrongBoxBacked(sb).build()
                 KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER).apply { init(spec) }.generateKey()
             }
-            create(AES, "AES") { sb ->
-                val spec = KeyGenParameterSpec.Builder(AES, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            create(aesAlias, "AES") { sb ->
+                val spec = KeyGenParameterSpec.Builder(aesAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setRandomizedEncryptionRequired(true).setIsStrongBoxBacked(sb).build()
                 KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply { init(spec) }.generateKey()
             }
-            return load().also {
+            return load(namespace).also {
                 val info = it.hardware()
                 log("KEY", "P-256 ${info.p256} · HMAC ${info.mac} · AES ${info.aes}")
             }
