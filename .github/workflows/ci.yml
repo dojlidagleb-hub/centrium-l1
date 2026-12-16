@@ -51,6 +51,9 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace --locked
 
+      - name: Race two offline receipts for a single merchant order
+        run: python3 scripts/merchant_demo.py "${CARGO_TARGET_DIR:-target}/debug/centrium-node"
+
       - name: Verify the shared registration, signed messages and every ATT fragment in Rust
         run: cargo test --locked -p centrium-node --test protocol_vectors
 
