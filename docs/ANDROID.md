@@ -1,43 +1,57 @@
-# Centrium Frontier на Android
+# Centrium Frontier for Android
 
-Версия `0.3.0-testnet`. Нужны Android 12 или новее, поддержка BLE Central
-у плательщика и BLE Peripheral с рекламой у получателя. Работайте только с
-тестовыми CRX. Для двух ролей нужны разные установки. Для передачи дальше
-третья установка должна сохранить тот же план до отключения.
+[Download the signed testnet APK](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.4.0-testnet/Centrium-Frontier-v0.4.0-testnet.apk) · [Release and checksums](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.4.0-testnet) · [How receipts work](RECEIPTS.md)
 
-Для проверки готовой квитанции достаточно выбрать «Чек», ввести независимо
-сверенный отпечаток комитета и открыть файл. Аккаунт и сеть для локального
-файла не требуются. [Пример из блока 149](RECEIPTS.md).
+**Android 12 or later. Test CRX have no monetary value.** The payer needs BLE Central. The receiver needs BLE Peripheral with advertising. Use a separate installation for each role. A third participant must cache the same plan before the offline interval.
 
-## Что устанавливать
+## Try it in airplane mode
 
-Кошелёк — `app-debug.apk`, пакет `org.centrium.frontier`. В локальной папке
-`artifacts` он называется `Centrium-Frontier-debug.apk`. Тестовый пакет
-`app-debug-androidTest.apk` нужен только для инструментальных тестов.
-Сборка debug подписана отладочным ключом. Сборка на другом компьютере
-может иметь другую подпись. Не удаляйте кошелёк ради обновления. Удаление
-данных приложения уничтожает доступ к ключам и журналу.
+1. Open **Centrium Frontier**. Select **Verify sample receipt**. No account, Bluetooth permission or connection is needed. The app checks a historical file against a built-in public test committee and plan ID.
+2. Look for **11 CRX**, block **149**, **3 of 4** votes, two recipients and **5 CRX** refunded. Scroll to **See before payment** to verify block **29** of the same network with all 16 CRX locked.
+3. Choose **Change one bit & verify**. The verifier rejects the modified Merkle proof. **See settlement** verifies the original file again. The experiment leaves your wallet settings unchanged.
+4. To verify your own local file, close the result. In **Proof**, enter the committee fingerprint obtained through a separate authenticated channel and choose the file. Check the plan ID, payee, amount and block. A valid historical receipt can be stale or already used.
 
-Из каталога `android` с JDK 21, Android SDK 35 и Build Tools 35.0.0
+<img src="assets/android-demo.png" alt="Airplane mode entry point" width="225"> <img src="assets/android-receipt.png" alt="Receipt verified at block 149" width="225"> <img src="assets/android-tamper.png" alt="Tampered proof rejected" width="225">
+
+## Installation and verification
+
+Version `0.4.0-testnet`, version code 3, package `org.centrium.frontier.testnet`. This non-debuggable package has a separate data directory from the lab edition. It does not migrate old wallets. **Keep existing wallet data.** Clearing data or uninstalling can destroy access to keys and journals. Never override an unexpected signing identity.
 
 ```sh
-./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+sha256sum Centrium-Frontier-v0.4.0-testnet.apk
+apksigner verify --verbose --print-certs Centrium-Frontier-v0.4.0-testnet.apk
 ```
 
-В Windows используйте `.\gradlew.bat`. Выходные файлы расположены в
-`android/app/build/outputs/apk/debug/` и `android/app/build/outputs/apk/androidTest/debug/`.
-Проверка подписи выполняется командой `apksigner verify --verbose --print-certs app-debug.apk`.
-В CI оба файла помещаются в artifact `Centrium-Frontier-testnet-debug`.
-Для дополнительного JVM-теста на Linux сначала выполните `cargo build --locked`
-из корня и передайте Gradle `-PcentriumBin=/абсолютный/путь/target/debug`.
-Тест сам поднимает четыре временных процесса Rust на loopback.
+| Check | Expected SHA-256 |
+|---|---|
+| APK bytes | `5dd6363e340c0d3fd07cbb742b0e008278c2c43f4e2ba84793434868fbb667dc` |
+| Signing certificate | `6fae3baf968c1eaa9b366b844d67cc52da1690d83bb670140f316d95588bd7cf` |
 
-## Локальная сеть
+Check the certificate against a previously trusted copy when updating. The digest distributed with a download detects corruption. It cannot independently authenticate a compromised distribution channel. See the Android [app signing guide](https://developer.android.com/studio/publish/app-signing) and [apksigner reference](https://developer.android.com/tools/apksigner).
 
-Команды PowerShell из корня репозитория. Нужен Docker Desktop в режиме
-Linux. Для сети на хосте занят только `127.0.0.1:27700`. Не публикуйте этот
-RPC во внешнюю сеть. Публичный тестовый кран имеет известные всем параметры.
-Внутри одноразового контейнера находятся четыре валидатора и файл крана.
+### Build from source
+
+Use JDK 21, Android SDK 35 and Build Tools 35.0.0 in `android/`. Windows users can substitute `.\gradlew.bat`.
+
+```sh
+./gradlew --no-daemon testDebugUnitTest lintDebug lintRelease assembleDebug assembleDebugAndroidTest assembleRelease
+```
+
+Outputs under `android/app/build/outputs/apk/`
+
+| File | Purpose |
+|---|---|
+| `release/app-release-unsigned.apk` | Unsigned release build for independent signing |
+| `debug/app-debug.apk` | Lab wallet `org.centrium.frontier` |
+| `androidTest/debug/app-debug-androidTest.apk` | Instrumentation companion for the matching lab wallet only |
+
+CI uploads the two debug packages as `Centrium-Frontier-testnet-debug`. Debug signers can differ across machines. For the Linux four-node JVM test build the workspace first with `cargo build --workspace --locked` and pass `-PcentriumBin=/absolute/path/to/target/debug` to Gradle. The test starts its own four loopback Rust processes.
+
+The optional Windows maintainer script `scripts/sign_testnet.ps1` uses PowerShell 7.4+, Windows current-user DPAPI and a digest-pinned Android SDK image already present in Docker. Run it against a reviewed unsigned release. It checks the package, build flags, alignment and signature in a network-isolated container, writes to `artifacts/<version>/` and keeps the encrypted signing blob outside the tree. Only use `-Initialize` once when creating a **new** signing identity. Existing files are never replaced by initialization. A locally generated key cannot update the official distribution. Protect and back up the original Windows profile and signing identity separately. CI has no release key.
+
+## Four-validator local network
+
+Run from the repository root in PowerShell with Docker Desktop in Linux mode. Only `127.0.0.1:27700` is published on the host. Keep this RPC private. The disposable container contains four validators and a development faucet whose parameters are public.
 
 ```powershell
 docker build -f Dockerfile.dev -t centrium-dev .
@@ -50,19 +64,13 @@ docker run --rm -d --name centrium-frontier-lab `
 docker exec centrium-frontier-lab /target/debug/crx-wallet finality --rpc http://127.0.0.1:27700
 ```
 
-Дождитесь `finalized_height` не менее 2. На Linux с уже собранными
-бинарниками вместо тома `centrium_cargo_target` можно примонтировать
-`"$PWD/target:/target:ro"`, а проект как `"$PWD:/workspace:ro"`.
-Остановка `docker stop centrium-frontier-lab` удаляет одноразовую цепь.
-Проводите весь опыт с одной цепью. Новый генезис с тем же chain_id
-не продолжает прежнее состояние.
+Wait for `finalized_height` of at least 2. Linux users with prebuilt binaries can mount `"$PWD/target:/target:ro"` and `"$PWD:/workspace:ro"`. Keep this chain running for the entire experiment. `docker stop centrium-frontier-lab` removes it. A new genesis with the same chain ID starts a different history.
 
-## Полевой опыт с двумя телефонами
+## Field test with two physical phones
 
-### Подготовка
+### Prepare online
 
-Стенд создаёт новые ключи валидаторов при каждом запуске. Сверьте
-публичный состав комитета с файлом, полученным на хосте стенда.
+Each lab start generates a new validator set. Obtain and authenticate the public genesis from the operator's machine.
 
 ```powershell
 New-Item -ItemType Directory -Force -Path ./artifacts | Out-Null
@@ -70,33 +78,14 @@ docker cp centrium-frontier-lab:/tmp/frontier-lab/genesis.json ./artifacts/lab-g
 python scripts/committee_pin.py ./artifacts/lab-genesis.json
 ```
 
-После создания кошелька
-и **до** открытия или импорта первого плана на каждом телефоне введите
-полученный отпечаток в «Чек» и нажмите «Закрепить для кошелька». Два
-устройства должны показывать одинаковые 64 символа. В этом режиме нода
-обязана поддерживать `crx_getFrontierProof`. Существующий кошелёк со
-старыми планами может отдельно проверять файлы. Для нового запуска
-изолированного стенда используйте отдельные тестовые установки.
-
-1. Запишите модель, версию ОС, уровень патча и заряды. Проверьте, что
-   устройства видят друг друга по Bluetooth и разрешают рекламу. Выберите
-   два тестовых телефона в `adb devices -l`. Используйте `adb -s SERIAL`
-   для каждой команды. Установите кошелёк через `adb -s SERIAL install app-debug.apk`
-   либо вручную. Выдайте разрешения «Устройства поблизости» при запросе.
-2. Выполните `adb -s SERIAL reverse tcp:27700 tcp:27700` на каждом.
-   Нажмите «Проверить сеть и создать» с адресом `http://127.0.0.1:27700`.
-   Для удалённой доверенной ноды нужен HTTPS. Сравните P-256, HMAC и AES
-   в «Защите ключей» с результатом удалённой проверки. `Software`, неизвестный
-   уровень и отсутствие аттестации допустимы только в рамках тестовой модели.
-   Не считайте их аппаратной гарантией. См. [правила проверки](ATTESTATION.md).
-3. Сохраните «Экспорт регистрации .hex» каждого устройства под разными
-   именами. Это публичная политика и доказательство владения. На хост
-   передаётся только этот файл. Для каждого аккаунта подставьте его
-   фактический путь и 64-значный адрес из «Мой счёт».
+1. Record phone model, OS, patch level and charge. Check BLE visibility and advertising support. Select two dedicated phones with `adb devices -l`. Always specify `adb -s SERIAL`. Install the signed APK manually or with `adb -s SERIAL install Centrium-Frontier-v0.4.0-testnet.apk`. Grant Nearby devices permissions when requested.
+2. On both phones, use `adb -s SERIAL reverse tcp:27700 tcp:27700`. Choose **Set up a wallet** and **Connect & create wallet** with `http://127.0.0.1:27700`. Trusted remote nodes require HTTPS. Compare P-256, HMAC and AES under **Key security** with the remote status. Software, unknown or missing attestation provides no hardware assurance. See [attestation scope](ATTESTATION.md).
+3. **Before opening or importing any plan**, enter the host fingerprint under **Proof** and select **Pin for this wallet**. Match all 64 characters on both devices. This requires `crx_getFrontierProof`. Older wallets with plans can still check standalone files. Use clean test installations for a fresh chain.
+4. Choose **Export registration .hex** under **Wallet** on each phone and save as two separate files. Only this public policy and proof of possession go to the host. Run the following for each account with the actual file and 64-character **My account** value.
 
 ```powershell
 $registration = 'A.hex'
-$account = 'ЗАМЕНИТЕ_НА_АДРЕС_С_ЭКРАНА'
+$account = 'REPLACE_WITH_ACCOUNT_ID'
 docker cp $registration centrium-frontier-lab:/tmp/frontier-lab/public.hex
 docker exec centrium-frontier-lab /target/debug/crx-wallet create-account `
   --rpc http://127.0.0.1:27700 --wallet /tmp/frontier-lab/faucet.json `
@@ -106,99 +95,37 @@ docker exec centrium-frontier-lab /target/debug/crx-wallet send `
   --to $account --amount 10000000000 --wait
 ```
 
-4. Сверьте оба кошелька с L1. У каждого должно быть 10 тестовых CRX.
-   На A откройте «Планы» → «Создать». Укажите адрес B, номинал 1 CRX
-   и запас 7200 блоков. Проверьте адрес и комиссию. Подпишите.
-5. Передайте ID плана B. На B выберите «Планы» → «По ID» →
-   «Проверить и сохранить». Сравните **весь** ID, счета, суммы, направления
-   и высоту H. На каждом устройстве нажмите «Привязать мой ключ».
-   Сверьте оба с L1 до статуса готовности. Убедитесь, что залог равен 1 CRX.
-   Для новой попытки открытия у того же спонсора дождитесь закрытия текущего
-   плана, даже если остаток залога уже нулевой.
+5. Select **Sync** on both. Expect 10 test CRX each. On A, open **Plans → Create**, enter B's account, 1 CRX and 7,200 blocks of headroom. Review the account and fee before signing.
+6. Send the plan ID to B. Use **Plans → By ID → Check & save**. Compare the **full** ID, accounts, amounts, directions and closing height H. Select **Bind my key** on each phone. Sync both to readiness. Verify 1 CRX locked. The sponsor must wait for closure before opening another plan, even with zero remaining reserve.
 
-### Передача, потеря связи и сверка
+### Transfer offline and reconcile
 
-6. На каждом выполните `adb -s SERIAL reverse --remove tcp:27700`,
-   отсоедините USB, выключите мобильную передачу данных и Wi-Fi.
-   Оставьте Bluetooth включённым. Исключите VPN, Ethernet и общий интернет.
-   Если используете авиарежим, снова включите Bluetooth. Держите приложение
-   на переднем плане с разблокированным экраном. Оба телефона должны
-   оставаться офлайн в течение всего обмена.
-7. На B выберите «Обмен» → «Включить приём». На A выберите B, проверьте
-   сумму и адрес, подтвердите отправку. Вкладка «Журнал» показывает поиск,
-   MTU, чтение CFI1, подписи, фрагменты, запись и ACK. Сохраните журнал
-   через «Экспорт .txt» **до** перезапуска процесса. При MTU 23 ожидаются
-   13 записей платежа. При 517 достаточно одной. Смотрите фактический MTU.
-8. Для опыта с обрывом остановите сеанс во время передачи либо выйдите из
-   зоны действия. Повторите с тем же адресатом. При уже сохранённом входе
-   B вернёт прежнюю квитанцию. Не выдавайте второй товар. При утере
-   исходящего подтверждения нельзя выбирать другой адрес. ACK удостоверяет
-   локальную запись при честной реализации, окончательный результат даст L1.
-9. Восстановите соединение сначала на B. Для loopback снова пробросьте
-   порт и включите сеть Android. WorkManager может ждать ограничений ОС.
-   Проследите автоматическую попытку и фактическую маску выплаты. При
-   задержке нажмите «Сверить с L1». Обновите A. Ожидаются `paid_mask=2`,
-   `locked=0`, `refunded=0` и один кредит B. При подаче только со стороны B
-   остатки A и B равны 8,999996 и 10,999998 CRX с учётом комиссий.
-10. Сохраните время обнаружения, обмена и включения, состояние экрана,
-    энергосбережение, способ разрыва, повтор, номера блоков и уровни ключей.
-    Для статистики нужны отдельные планы и независимые попытки. При
-    просрочке запишите фактический результат, в том числе невыплату.
-    Для сравнения устройств повторите с обменом ролей, разной дистанцией,
-    фоновым режимом и потерей интернета при подаче. Данные о батарее
-    собирайте на физических устройствах при контролируемой нагрузке.
+7. On both devices remove `adb -s SERIAL reverse --remove tcp:27700`, unplug USB and disable Wi-Fi and mobile data. Exclude VPN, Ethernet and tethering. Keep Bluetooth enabled or turn it back on after enabling airplane mode. Keep both phones unlocked, foreground and offline throughout.
+8. On B choose **Pay → Start receiving**. On A select B, check account and amount, and confirm. **Log** shows discovery, MTU, CFI1 read, signatures, fragments, persistence and ACK. Use **Export .txt** before restarting the process. Expect 13 payment writes at MTU 23 or one at 517. Record the actual MTU.
+9. For interruption tests, stop mid-transfer or move out of range. Retry the same recipient. If B already recorded the packet, B returns an ACK again. Do not deliver goods twice. Missing ACK does not release A's outgoing slot. An ACK evidences a local write under honest implementation. Only L1 confirms payout.
+10. Reconnect B first, restore the reverse for loopback and enable Android networking. WorkManager timing depends on the OS. Observe submission and the paid mask. Use **Sync** if delayed. Refresh A too. Expect `paid_mask=2`, `locked=0`, `refunded=0` and one credit for B. With only B presenting, balances after fees should be 8.999996 and 10.999998 CRX.
+11. Record discovery, transfer and inclusion times, screen state, power settings, interruption, retries, heights and key levels. Use independent plans per trial. Report missed deadlines and nonpayment. Reverse roles, vary distance, try background operation and disconnect during submission. Measure energy under controlled loads on physical devices.
 
-## Третий участник
+### Three participants
 
-Включите «Несколько участников». Укажите у корня `1`, затем две строки
-`<адрес B> 9 2` и `<адрес C> 4 -` с настоящими 64-значными адресами.
-После трёх привязок и обновления всех снимков передайте A→B, затем B→C
-без промежуточной сети. B уступает своё требование на 9 CRX. Если первым
-подключится C и двухшаговый путь войдёт до H, C получит 4 CRX, A вернут
-5 CRX. При потере второго пути и предъявлении только первого B получит 9
-при закрытии. Поэтому посредник не должен обещать независимую выплату 9
-сверх уже переданных 4.
+Fund C as above. Turn on **Multiple participants**. Use `1` for the root destinations and enter `<B account> 9 2` and `<C account> 4 -` as separate rows with full account IDs. Bind all three and refresh. Transfer A → B then B → C without intervening connectivity. B gives up its 9 CRX claim by forwarding. If C reconnects first and the two-hop path is included before H, C receives 4 CRX and A gets 5 back. If the second path is lost and only the first is included, B receives 9 at close. The two payments are alternatives.
 
-## Инструментальный стенд
+## Instrumentation and repeatable BLE lab
 
-Для замеров на отдельном устройстве установите оба подписанных одной
-отладочной подписью пакета. Бенчмарк использует временные имена ключей и
-отдельную папку. Он удаляет только свои временные записи. Сохраните строки
-`frontier_*` вместе с SHA-256 APK и описанием устройства.
+For device timing install the two lab packages built together. The benchmark uses temporary keys and its own directory, then removes its own entries. Record the `frontier_*` fields, APK SHA-256 and device description.
 
 ```sh
 adb -s SERIAL shell am instrument -w -e class 'org.centrium.frontier.OnDeviceTest#keystoreJournalAndHybridTiming' org.centrium.frontier.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Для воспроизводимого GATT-теста нужны Python 3, adb, работающий контейнер
-выше и выделенные чистые установки. В папке `artifacts` должны быть файлы
-`Centrium-Frontier-debug.apk` и `Centrium-Frontier-androidTest.apk`.
-На AVD включите Bluetooth. Оба эмулятора должны использовать общий netsim.
-См. [документацию Android Emulator](https://developer.android.com/studio/run/emulator-networking-advanced).
-Подставьте реальные серийные номера. Не запускайте этот сценарий на личных
-кошельках.
+For GATT use Python 3, adb, the running lab above and clean dedicated installations. Copy the debug and companion packages into `artifacts/` as `Centrium-Frontier-debug.apk` and `Centrium-Frontier-androidTest.apk`. Enable Bluetooth on all AVDs sharing Android [netsim](https://developer.android.com/studio/run/emulator-networking-advanced). Substitute actual serials. Never run on personal wallets.
 
 ```sh
 python scripts/android_pair.py --sender emulator-5570 --receiver emulator-5572 --install artifacts --isolate-avds --interrupt --repeat --auto
 ```
 
-Для цепочки добавьте `--via emulator-5574` на свежем стенде.
-`--install` отказывается заменять уже установленное приложение. Без него
-ожидаются два APK с разрешениями на чистых устройствах. Сценарий не
-очищает данные. `--isolate-avds` временно отключает Wi-Fi и сотовые данные
-только на явно выбранных локальных эмуляторах и восстанавливает настройки.
-`--interrupt` останавливает клиента после первого ответа на запись, затем
-перезапускает его с кадрами под MTU 23. Часть следующего кадра уже может
-быть доставлена. `--repeat` повторяет весь обмен с согласованием MTU.
-`--auto` требует увидеть выплату на ноде до ручного вызова синхронизации.
-Он открывает приложение получателя при отключённой обычной сети Android,
-после чего восстанавливает её. USB-проброс уже может работать независимо
-от сети, так что время включает планирование работы ОС. Непрерывный
-фоновый режим при Doze проверяйте отдельно.
+Add `--via emulator-5574` for a fresh three-device run. `--install` refuses to replace existing installations. Without it the script expects both lab packages with permissions and never clears data. `--isolate-avds` temporarily disables Wi-Fi and data only on the selected emulators and restores their settings. `--interrupt` cuts the client after the first write response and retries at MTU 23. Part of the next frame may already be delivered. `--repeat` repeats the whole payment at the negotiated MTU.
 
-Для тестовых установок с оставшимся неоплаченным планом после сбоя радио
-можно указать `--plan ID` без `--install`. Используйте те же устройства и
-тот же порядок. Для телефонов без `--isolate-avds` сценарий удаляет только
-свои пробросы RPC. Фактическое отключение интернета обеспечьте вручную.
-`--assert-offline` проверяет отсутствие активной сети во время GATT.
-Не путайте доступ по USB с общедоступным тестнетом.
+`--auto` requires an observed L1 credit before manual sync. It opens the recipient app while Android networking is disabled and then restores networking. The USB reverse may already work independently of that network. Timing includes OS scheduling. Test sustained Doze separately.
+
+After a radio failure, reuse an unpaid test plan with `--plan ID` and omit `--install`. Keep the same devices and order. On phones omit `--isolate-avds`, disable internet manually and use `--assert-offline` to check there is no active network during GATT. The script removes only its own RPC reverses.

@@ -1,0 +1,78 @@
+{
+  "version": "0.4.0-testnet",
+  "testSuites": [
+    {
+      "name": "org.centrium.frontier.JournalAndRadioTest",
+      "tests": "5",
+      "skipped": "0",
+      "errors": "0",
+      "failures": "0",
+      "time": "1.466"
+    },
+    {
+      "name": "org.centrium.frontier.MobileClusterTest",
+      "tests": "1",
+      "skipped": "0",
+      "errors": "0",
+      "failures": "0",
+      "time": "56.034"
+    },
+    {
+      "name": "org.centrium.frontier.ProtocolVectorsTest",
+      "tests": "4",
+      "skipped": "0",
+      "errors": "0",
+      "failures": "0",
+      "time": "0.126"
+    },
+    {
+      "name": "org.centrium.frontier.WitnessVectorsTest",
+      "tests": "3",
+      "skipped": "0",
+      "errors": "0",
+      "failures": "0",
+      "time": "0.129"
+    }
+  ],
+  "android": "API 35 x86_64 AOSP emulators, Windows Hypervisor Platform, netsim",
+  "artifacts": {
+    "Centrium-Frontier-androidTest.apk": {
+      "sha256": "e32cc90fd560ffb586d14616005eb059c67b81307e1fc1371ceb1b712be25a1e",
+      "bytes": 856770
+    },
+    "Centrium-Frontier-debug.apk": {
+      "sha256": "96f352aac12e4859d3c5aba65d1ec36482189ebb4155eceaa6b5728e81df464a",
+      "bytes": 32099165
+    },
+    "Centrium-Frontier-v0.4.0-testnet.apk": {
+      "sha256": "5dd6363e340c0d3fd07cbb742b0e008278c2c43f4e2ba84793434868fbb667dc",
+      "bytes": 26505984
+    }
+  },
+  "release_check": "Airplane mode, no active network, no BLE grants. Block 149 and 29 verified. One-bit mutation rejected. Original re-verified.",
+  "lab_trace": "android-35-gatt.txt",
+  "lab_later_snapshot": {
+    "sha256": "7be7b022e903332ac0e9059198ed7b67f0e0cb91294fcf89eb5bb3e0888bff7b",
+    "size": 19152,
+    "pin": "dee2af20cea43baa4523fcf8aabf76be288f193f195315758f3036722b6814e6",
+    "expected": {
+      "block": "5d2fec77d068542a70bb27454951d230b15280faf2c22a74d870f3a22f511ff1",
+      "chain": 1,
+      "closed": false,
+      "committee": 4,
+      "credits": [
+        {
+          "account": "92965d343621d9759e7d3a80732b717093ae851a010d6cd3041abebfa6b15f4c",
+          "amount": 4000000000,
+          "credit_id": "dae1167cb17d47df40d72b08bbb8011b2340878fc4f834c36bdcfbc0ab9d275b"
+        }
+      ],
+      "height": 119,
+      "locked": 0,
+      "matched_credit_id": "dae1167cb17d47df40d72b08bbb8011b2340878fc4f834c36bdcfbc0ab9d275b",
+      "plan": "d132d4fdf0f28a4b5e76f00be8a4f2fa2ab48e997bb0de272864b0d500076dea",
+      "refunded": 5000000000,
+      "signers": 3
+    }
+  }
+}

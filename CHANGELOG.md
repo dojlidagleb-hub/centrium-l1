@@ -1,43 +1,51 @@
-# Изменения
+# Changelog
 
-## Offline Frontier · экспериментальная ветка от c591d33
+## 0.4.0-testnet · 16 December 2026
 
-### 2026-12-15
+- Ship a separately signed, non-debuggable Android 12+ APK. It can coexist with the debug lab wallet. Both editions have English UI, errors, inspection events and test assertions. The explorer, launcher and project documentation use English too.
+- Try two public CFW1 snapshots of one plan without an account, network or Bluetooth permission. Inspect 16 test CRX locked at height 29 and payments of 7 + 4 with 5 refunded at height 149. Flip one Merkle proof bit in a copy and watch the real verifier reject it.
+- Add the release build and lint to CI. Keep private signing material out of Gradle, the repository and hosted runners. See [Android](docs/ANDROID.md) for verification and field tests.
+- Verify all 13 host-side Android tests including a four-validator integration. Check the signed APK on a clean API 35 emulator with no active network or Bluetooth grants.
+- Repeat the interrupted two-hop exchange on three API 35 emulators. WorkManager settlement was observed after 6.33 seconds. Verify the [same payment at height 119](docs/benchmarks/frontier-04.json) in a separate offline Rust process.
 
-- Зафиксировано исходное состояние шести крейтов и ограничения интеграции в [BASELINE](docs/BASELINE.md).
-- Сопоставлены модели офлайн-расчётов, опубликованные ограничения и стоимость ATT в [STATE_OF_THE_ART](docs/STATE_OF_THE_ART.md).
-- Проведены два раунда разбора [трёх конструкций](docs/DESIGN_REVIEW.md). Выбрана точная верхняя граница выплат по заранее согласованному графу.
-- Записаны [формальная модель, доказательства и бинарная спецификация v1](docs/WHITEPAPER.md) до начала реализации.
-- Реализован `centrium-frontier` с точным расчётом резерва, публичными строками, компактными путями и проверкой GATT-сообщений. Независимый перебор проверил 680 пар графа и весов, включая расширения текущих доказательств.
-- В строку CFB1 добавлено подтверждение владения ключом P-256. Устройство подписывает весь набор обязательств до гибридной авторизации аккаунта. Максимальный размер строки 518 байт.
-- Добавлены транзакции Lane 1 для открытия, привязки и предъявления, учёт обязательств по владельцу, погашение на высоте H, `crx_getFrontier` и создание мобильного счёта по публичному PoP. Четыре сценария ноды прошли с реальными подписями и redb.
-- RPC проверяет аппаратную аттестацию P-256 вне консенсуса. Две архивные цепочки Google и отдельная живая загрузка списка отзыва прошли проверку. Условия и исключения описаны в [ATTESTATION](docs/ATTESTATION.md).
-- Добавлен [единый набор векторов](test-vectors/centrium_protocol_vectors.json) из открытого транскрипта. Rust сверяет план, привязки, два перехода, счёт, ACK, ATT-кадры, PoP и полную гибридную транзакцию.
-- Подготовлены проект Android 12+, Gradle Wrapper 8.11.1 с SHA-256 дистрибутива, разрешения BLE и запрет резервного копирования. Открытый HTTP разрешён только на loopback для локальной сети разработки.
-- Реализован независимый клиент Kotlin для расчёта залога, двух подписей Centrium, открытия рёбер, пакетов и фрагментации. Три JVM-теста проверяют общий корпус и реальные ключи Ed25519, ML-DSA-65 и SLH-DSA.
-- Добавлены журнал AES-GCM с атомарным переименованием, проверка финализированных снимков и слот с неизменным CFM1. Четыре JVM-теста проходят на файлах с реальными ключами JCA, включая сбой после rename и конкуренцию двух назначений.
-- Кошелёк Kotlin регистрируется через публичный PoP и подписывает Open, Bind и Present. Устойчивая очередь сверяет рёбра после подачи. Закрытая квитанция принимается после удаления строк. Сквозной тест с четырьмя реальными Rust-процессами прошёл в Docker без внешней сети, включая развилку и сверку корней на H=64.
-- Подключены Android Keystore с отдельной проверкой уровней P-256, AES и HMAC, необязательная удалённая аттестация при выпуске, ограниченный журнал событий и WorkManager для подачи после возвращения сети. Сборка и тесты JVM проходят, проверка платформенных API на телефонах остаётся полевой.
-- Реализованы Advertiser, GATT Server, Scanner и GATT Client для API 31+, Read Blob, кадры с ответом по фактическому MTU, тайм-ауты и повтор неизменного платежа. Фильтр UUIDv8 добавлен в спецификацию и обе проверки общего корпуса.
-- Добавлены четыре нативных экрана Compose для аккаунта, графов, BLE и Protocol Inspector. Тестовый APK собран для API 31…35, подпись v2 проверена локально.
-- Убраны отозванные версии ecdsa и serde из основного Cargo.lock. Проверки cargo-deny прошли. Добавлены сведения о криптографических и мобильных зависимостях.
-- Новый таргет frontier_wire использует открытые векторы для проверки разбора, подписей, сборки фрагментов и инварианта выплат. Первый прогон libFuzzer выполнил 361 358 запусков за 126 с без падений.
-- Добавлен release-бенчмарк Frontier для 1, 3 и 11 переходов, блока из 36 предъявлений с гибридными подписями, фиксации в redb и автоматического закрытия шести планов.
-- Mempool отклоняет операции с неподходящей подписью и балансом до обработки доказательств, отслеживает зависимость от состояния плана и срока. При появлении новых рёбер пересмотр сохраняет совместимые платежи. Шесть интеграционных тестов реестра и Clippy прошли.
-- Касса отличает дубликат CFM1 от первой записи и помечает неуспешные операции Inspector. Исключены изменения закрытой квитанции и подмена состояния на той же высоте. Повреждение независимого плана больше не блокирует подачу по исправному. Девять тестов Kotlin прошли, в том числе четырёхузловой сценарий с повреждённым журналом.
-- Два эмулятора API 35 выполнили GATT-обмен без активной сети, прерывание при MTU 23, повтор при 517 и фоновую подачу после восстановления сети. Включены тесты Android Keystore и сценарий запуска локального стенда.
-- Lean 4.22.0 проверил семь утверждений о допустимости объединения, точном бюджете, неизменяемых терминалах и сохранении средств в формальной модели. Проверка прошла с запретом предупреждений.
-- CI дополнен проверкой Lean, корпуса, цели фаззинга, Kotlin с четырьмя нодами, Lint и публикацией двух APK. Уточнены исключения loopback. actionlint, локальная сборка и десять тестов Kotlin прошли. Lint оставил семь уведомлений о более новых версиях библиотек.
-- Обе реализации вычисляют один достигающий максимум набор получателей и сверяют четыре случая из общего корпуса. Кошелёк показывает этот набор. Проверены критерий роста и сведение из задачи покрытия для всех покрывающих матриц 3×3. Уточнены аналоги и условия достижимости границы.
-- Реальный Android GATT через netsim проверен на маршруте A→B→C с обрывами и дубликатами. Продажа 9→4 завершилась автоматическим возвратом 5 CRX. Уточнены экран после расчёта, последний допустимый блок и полевой сценарий.
-- Зафиксированы данные Rust release, корпуса Android, Keystore на API 35, корни четырёх валидаторов на высоте 93 и обезличенная трасса. В финальном прогоне libFuzzer выполнено 657 569 запусков за 241 секунду без падений.
-- Подготовлен итоговый отчёт с результатами испытаний, ограничениями модели и пошаговой полевой проверкой. Уточнены форматы хранения и RPC.
-- Добавлены доказательства включения Frontier за O(log N) памяти. Проверены 8385 положений в деревьях с 1–129 листьями.
-- Добавлен crx_getFrontierProof с доказательством состояния, заголовком и подписями Simplex. Приватный ключ валидатора остаётся вне RPC.
-- Лабораторная сеть использует новые ключи валидаторов при каждом запуске. Кран сохраняет общедоступный тестовый профиль. Проверены независимость ключей и запрет перезаписи.
-- Kotlin проверяет кворум Ed25519 и ML-DSA-65, блок, путь Merkle и суммы без сети. Сквозной тест останавливает четыре валидатора и проверяет 21 отрицательный случай.
-- Версия 0.3.0 добавляет экран «Чек» с автономной проверкой и экспортом .cfw. В новом кошельке до первого плана можно закрепить комитет.
-- Все три эмулятора сверили один комитет из genesis.json. Повторный сценарий A→B→C с обрывами, дубликатами и автоматической выплатой прошёл.
-- CLI verify-receipt сверяет заказ, высоту и идентификатор выплаты. Включены четыре публичных вектора двух независимых тестовых сетей и проверки изменённых квитанций.
-- Добавлен локальный кассовый журнал SQLite и автономный тест восьми конкурирующих процессов. Rust и Kotlin проверяют одинаковые четыре CFW1. Сценарий включён в CI.
-- Опубликованы в рабочей ветке спецификация CFW1, порядок сверки комитета, кассовая демонстрация и измерения Android 15. Уточнены границы доверия к RPC и общей базе заказов.
+## 0.3.0 · Portable receipts · 16 December 2026
+
+- Add state inclusion proofs with O(log N) working memory. Test 8,385 leaf positions for tree sizes 1–129. Add `crx_getFrontierProof` with a state path, header and Simplex votes.
+- Generate fresh validators per lab. Keep the public development faucet separate. Test non-overwrite and validator key independence.
+- Verify Ed25519 and ML-DSA-65 votes, committee, block, path and accounting in Kotlin without network access. Stop all four validators and exercise 21 negative cases.
+- Add a standalone receipt screen, import/export and committee pinning before a wallet's first plan. Repeat A → B → C on three emulators with one genesis pin, interruptions, duplicates and automatic settlement.
+- Add `centrium-node verify-receipt` with order matching, height and stable credit IDs. Verify four public snapshots from two networks in Rust and Kotlin. Race eight processes against one SQLite checkout register in CI. Document [CFW1](docs/RECEIPTS.md), RPC trust and the shared register requirement.
+
+## 0.2.0 · Offline Frontier · 15–16 December 2026
+
+Based on `c591d33`. This is a consensus change for an isolated testnet.
+
+### Design and proofs
+
+- Record the six-crate [baseline](docs/BASELINE.md), [related work and constraints](docs/STATE_OF_THE_ART.md), two rounds of [review of three candidates](docs/DESIGN_REVIEW.md) and the [formal model and wire format](docs/WHITEPAPER.md) before implementation.
+- Check seven statements in Lean 4.22.0 with warnings as errors. Cover compatible unions, exact reserve, irrevocable terminal payouts and conservation in the abstract model.
+- Compute a maximizing recipient set independently in Rust and Kotlin. Check four shared examples, the growth criterion and the covering reduction on all covering 3 × 3 matrices. Display the maximizing set in the wallet.
+
+### Rust L1
+
+- Implement `centrium-frontier`, exact collateral, public commitment rows, compact paths and authenticated GATT messages. Compare 680 graph/weight pairs against independent enumeration including extensions.
+- Sign each CFB1 row with its P-256 device key before account authorization. Maximum row size is 518 bytes. Add Lane 1 Open, Bind and Present, sponsor liability accounting, expiry at H, `crx_getFrontier` and mobile account creation from public proof of possession.
+- Add advisory P-256 [attestation](docs/ATTESTATION.md) outside consensus. Check two archived Google chains and a separate online revocation list download.
+- Reject bad account signatures and insufficient balances before path checks. Revalidate the mempool against plan changes and deadlines. Keep compatible payments through new edge disclosures. Test six state integration scenarios with real signatures and redb.
+- Replace withdrawn ecdsa and serde resolutions in Cargo.lock. Check cargo-deny. Document cryptographic and Android dependencies.
+
+### Android and interoperability
+
+- Add [shared fixtures](test-vectors/centrium_protocol_vectors.json) for a plan, bindings, two hops, invoice, ACK, ATT frames, UUIDv8, registration proof and signed hybrid transaction.
+- Add Gradle 8.11.1 wrapper verification, disabled backups and loopback-only cleartext development RPC. Implement the independent Kotlin reserve calculation, hybrid signing, edge openings and fragmentation.
+- Persist encrypted journals with AES-GCM and atomic replacement. Test immutable CFM1 retries, crash after rename, conflicting recipients, duplicate detection, frozen final snapshots and isolation of damaged plan files.
+- Register by proof of possession and sign Open, Bind and Present. Check the durable queue against observed edges and handle compacted receipts. Run four Rust processes in an isolated Docker network including a fork and root comparison at H = 64.
+- Report individual P-256, AES and HMAC Keystore levels. Add optional issuance-time attestation, bounded Protocol Inspector logs, export and WorkManager reconnection.
+- Implement advertising, scanning, GATT client/server, Read Blob, MTU-aware writes with responses, timeouts and retry of the same payment. Add Compose screens for wallet, plans, BLE and Protocol Inspector. Verify a debug APK with v2 signing.
+- Exercise two API 35 emulators offline with interruption at MTU 23, retry at 517 and background submission. Repeat on A → B → C through Android netsim with duplicates. A 9 → 4 transfer refunds 5 test CRX.
+
+### Evidence
+
+- Add `frontier_wire` fuzzing for parsing, signatures, assembly and payouts. The initial 126-second run completed 361,358 executions and the later 241-second run completed 657,569 with no observed crash.
+- Benchmark 1, 3 and 11 hops, a block with 36 hybrid-signed presentations, redb commit and six simultaneous expiries. Archive Android, Keystore and height 93 data and the [report and field protocol](docs/FINAL_REPORT.md).
+- Add CI checks for Lean, shared vectors, the fuzz target, the four-node Kotlin integration, lint and two lab APK artifacts.
