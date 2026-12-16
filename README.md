@@ -12,6 +12,18 @@
 
 [Live Landing Page](https://dojlidagleb-hub.github.io/centrium-l1/) · [Releases](https://github.com/dojlidagleb-hub/centrium-l1/releases) · [Security & Bug Hunting](./SECURITY.md) · [Wire v3.1.1 Vectors](./testvectors/README.md)
 
+## Frontier 0.3 · portable finality receipts
+
+[Verify a sample offline](docs/RECEIPTS.md) · [Mobile setup](docs/ANDROID.md) ·
+[Four public proof vectors](test-vectors/cfw1/vectors.json) · [Merchant demo](scripts/merchant_demo.py)
+
+A third party with an independently authenticated committee fingerprint can
+verify a plan on Android without creating an account, or run
+`centrium-node verify-receipt` without a network. The merchant demo races eight
+processes against two valid certificates for one credit. A shared SQLite
+register accepts the matching order once. From a local Docker build on
+Windows use `.\scripts\demo_checkout.ps1`.
+
 ## Frontier offline testnet
 
 This branch adds an experimental consensus rule and a native Android 12+ wallet.
@@ -24,8 +36,8 @@ maximum joint payout under the full-copying model. A recipient can forward a
 claim to a known next vertex while both devices are offline. Each additional
 hop adds 32 bytes. Present a valid path before the closing block. A Bluetooth
 receipt alone cannot guarantee inclusion. Holders who forward give up their
-own claim. The participant graph is public. A mobile wallet trusts its
-configured RPC for finalized reads. The BLE authentication layer uses P-256.
+own claim. The participant graph is public. A pinned mobile wallet verifies plan inclusion and finality.
+Account reads, fees and tip freshness still rely on the selected RPC. The BLE authentication layer uses P-256.
 
 [Research](docs/STATE_OF_THE_ART.md) · [Design review](docs/DESIGN_REVIEW.md) ·
 [Specification](docs/WHITEPAPER.md) · [Lean proofs](formal/README.md) ·

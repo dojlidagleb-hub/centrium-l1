@@ -1,0 +1,122 @@
+{
+  "version": "0.3.0-testnet",
+  "rust": {
+    "passed": 117,
+    "failed": 0,
+    "ignored": 1,
+    "live_google_status_separate_passed": true,
+    "live_status_entries": 1881
+  },
+  "jvm": [
+    {
+      "name": "org.centrium.frontier.JournalAndRadioTest",
+      "tests": "5",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "time": "2.258"
+    },
+    {
+      "name": "org.centrium.frontier.MobileClusterTest",
+      "tests": "1",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "time": "59.138"
+    },
+    {
+      "name": "org.centrium.frontier.ProtocolVectorsTest",
+      "tests": "4",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "time": "0.124"
+    },
+    {
+      "name": "org.centrium.frontier.WitnessVectorsTest",
+      "tests": "1",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "time": "0.071"
+    }
+  ],
+  "lab": {
+    "runtime": "AOSP Android 15 x86_64 AVD, virtual BLE, software keys",
+    "measure": "Witness.verify without RPC, two warmups",
+    "no_active_network_phases": 10,
+    "auto_payment_seconds": 6.69,
+    "devices": {
+      "receiver": {
+        "bytes": 19152,
+        "votes": "3/4",
+        "height": 71,
+        "n": 21,
+        "median_us": 12887,
+        "p95_us": 17460,
+        "paid_mask": 4,
+        "locked": 0,
+        "balance": 13999998000
+      },
+      "sender": {
+        "bytes": 19152,
+        "votes": "3/4",
+        "height": 72,
+        "n": 21,
+        "median_us": 8292,
+        "p95_us": 14556,
+        "paid_mask": 4,
+        "locked": 0,
+        "balance": 5999995000
+      },
+      "relay": {
+        "bytes": 19152,
+        "votes": "3/4",
+        "height": 74,
+        "n": 21,
+        "median_us": 6799,
+        "p95_us": 9201,
+        "paid_mask": 4,
+        "locked": 0,
+        "balance": 9999999000
+      }
+    },
+    "finalized": [
+      "FINALIZED node=node0 height=70 block_hash=029aa598c5735bea28482312db968d658743a58f29b3cb5432621ccc6c59c492 state_root=5c34497732c29c17fdb7f1e262470474446f941c01ec067f3bd2327c65d3e2fa txs=1",
+      "FINALIZED node=node1 height=70 block_hash=029aa598c5735bea28482312db968d658743a58f29b3cb5432621ccc6c59c492 state_root=5c34497732c29c17fdb7f1e262470474446f941c01ec067f3bd2327c65d3e2fa txs=1",
+      "FINALIZED node=node2 height=70 block_hash=029aa598c5735bea28482312db968d658743a58f29b3cb5432621ccc6c59c492 state_root=5c34497732c29c17fdb7f1e262470474446f941c01ec067f3bd2327c65d3e2fa txs=1",
+      "FINALIZED node=node3 height=70 block_hash=029aa598c5735bea28482312db968d658743a58f29b3cb5432621ccc6c59c492 state_root=5c34497732c29c17fdb7f1e262470474446f941c01ec067f3bd2327c65d3e2fa txs=1"
+    ]
+  },
+  "demo": {
+    "jvm_sample": [
+      "CFW1 active=19428 closed=18636 height=149 votes=3/4 rejected=21 us=[540, 555, 557, 564, 583, 583, 612, 631, 645, 664, 710, 712, 722, 778, 809, 1017, 1851, 1927, 2134, 3487, 3549] block=d68756302b7c7425cf9a98806191356e1ece08739cace5c79f5900abb6655508 pin=6bb20d46dc3f0d8d1f703cfe5dc6562c6e97dcfee8c3ea6e2c583e366c46b795",
+      "MOBILE_CLUSTER height=149 block=d68756302b7c7425cf9a98806191356e1ece08739cace5c79f5900abb6655508 state=c2196f4a993f291875c32145c3537e2e4c531c182cc08b340e21b7e2e14b3f16 balances=[88999994000, 99999999000, 106999998000, 103999998000]"
+    ],
+    "checkout": {
+      "attempts": 8,
+      "accepted": 1,
+      "duplicate": 7,
+      "after_restart": "duplicate",
+      "persisted": {
+        "status": "recorded",
+        "order": "sale-7",
+        "amount": 4000000000,
+        "credit_id": "39e89a26ebea3ed4fc19d129de9b36f06300f82283a4146b4aefca49cba88489",
+        "height": 101,
+        "block": "eabc8171dfc6143e93b38de3e869244ed204def5d7cdd935126d4c836356531b"
+      }
+    },
+    "android_roundtrip_sha256": "b041ed6018a0f35af292fe3b6d15e81d4a01fdb6cd601ca85c71117684f66d80"
+  },
+  "apks": {
+    "Centrium-Frontier-androidTest.apk": {
+      "bytes": 856806,
+      "sha256": "01b4b486cedab3a97a2288b2ba13315ccb19d0603232fbed1f3211f7a9edc7a1"
+    },
+    "Centrium-Frontier-debug.apk": {
+      "bytes": 32005120,
+      "sha256": "1a0059ce9b780b2629cc438328ba71aebcb422107cb6eeadd975fb8bf835b489"
+    }
+  }
+}

@@ -10,8 +10,13 @@ migration is provided. The Lean results cover the mathematical accounting
 model. The binaries and the assumptions linking a mobile device to observed
 chain state have not been verified end to end by a proof assistant.
 
-Treat device status and authorization separately. The Android client trusts
-the selected RPC, including its view of finalized state. Its P-256 key,
+Treat device status and authorization separately. Android 0.3 can pin a static
+committee before the first plan. Positive plan reads then require signed
+inclusion proofs. Authenticate the complete fingerprint independently and
+never reuse the public development seeds for real decisions. The selected
+RPC still supplies account state, fees and current height. A valid old
+receipt may be replayed. Require a known plan, recipient and exact amount,
+and use one durable order register for all cashiers. See [CFW1](docs/RECEIPTS.md). Its P-256 key,
 HMAC key and wrapping key can have different security levels. The application
 can use software-backed storage. The optional server check covers the P-256
 key when issued. See [attestation policy](docs/ATTESTATION.md).
