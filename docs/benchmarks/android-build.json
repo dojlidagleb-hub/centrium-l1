@@ -1,0 +1,39 @@
+{
+  "testSuites": [
+    {
+      "name": "org.centrium.frontier.JournalAndRadioTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "time": "1.203"
+    },
+    {
+      "name": "org.centrium.frontier.MobileClusterTest",
+      "tests": "1",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "time": "36.647"
+    },
+    {
+      "name": "org.centrium.frontier.ProtocolVectorsTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "time": "0.135"
+    }
+  ],
+  "cluster": "MOBILE_CLUSTER height=64 block=462d91faee7aa1757d00131d06ad7c636d1dbfef774fb817e31e248a7c651699 state=3005da9638f736867ccd91e2c61cf44d4073396f9198013165983b46e9e3f45b balances=[88999994000, 99999999000, 106999998000, 103999998000]",
+  "artifacts": {
+    "Centrium-Frontier-androidTest.apk": {
+      "sha256": "737f67bb9f3483419d64bd2bb7be88931bb375dc97b3a3f98a5a5b171fe3da9a",
+      "bytes": 854998
+    },
+    "Centrium-Frontier-debug.apk": {
+      "sha256": "a2ca624c6c338bc06788cf652ed62557d850172ec1b0a0e0d86f1ec3f46d6bc5",
+      "bytes": 32477060
+    }
+  }
+}
