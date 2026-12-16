@@ -1,135 +1,58 @@
-# Отбор конструкции и попытки опровержения
+# Three candidate designs and attempts to refute them
 
-Документ предшествует реализации. Проверяем обещание магазину, который успел
-предъявить доказательство, сохранил собственное состояние и никому не уступил
-право выплаты. Его контрагент и все предыдущие телефоны могут действовать
-согласованно. Узлы L1 сохраняют безопасность. Полного покрытия произвольного
-числа магазинов из конечного одного номинала требовать нельзя по
-[аргументу копирования](STATE_OF_THE_ART.md#2-четыре-стены-и-один-разрешимый-вопрос).
+This review preceded implementation. We examine a merchant who submits evidence in time, keeps its own persistent state and never forwards its claim. Its counterparty and every previous phone may collude. L1 maintains safety. The [copying argument](STATE_OF_THE_ART.md#2-four-limits-and-one-tractable-question) rules out covering arbitrarily many merchants out of a single finite denomination.
 
-## А. Извлечение секрета и аукцион страховки
+## A. Secret extraction and pooled insurance
 
-Идея. Эмитент фиксирует ключ трассировки и залог B, скрытый серийный номер
-монеты тратится с доказательством знания и ответом на независимый вызов
-магазина. При конфликте вскрывается ключ трассировки. Каждому магазину можно
-дать долю пула в порядке случайной перестановки, полученной из будущего
-BFT-блока. Задумка состояла в том, чтобы убрать гонку за первое включение
-и превратить ожидаемый убыток плательщика в цену обмана.
+The issuer commits to a tracing key and collateral B. A spend of a hidden serial includes a proof of knowledge and a response to an independent merchant challenge. Conflicts reveal a tracing key. A permutation derived from a future BFT block determines how merchants share the pool. The intent was to remove the race for first inclusion and price dishonesty through expected loss.
 
-**Контрпример.** При k честных продажах на v сумма недоплаты как минимум
-\(\max(0,kv-B)\). В симметричной лотерее выплата одной продаже в среднем
-не выше \(B/k\). Извлечение с вероятностью 1 этого не меняет. Коалиция
-создаёт дополнительные собственные продажи и частично возвращает залог.
-Если выгода от полученных товаров превосходит B и стоимость смены личности,
-честность не является доминирующей стратегией. Привязка KYC меняет модель
-в сторону регресса через внешнее взыскание.
+**Counterexample.** For k honest sales at value v the aggregate shortfall is at least max(0, kv − B). A symmetric lottery pays at most B/k in expectation per sale. Even perfect extraction leaves that bound unchanged. A coalition adds its own sales and recovers part of the collateral. If the goods are worth more than B plus the cost of replacing an identity, honesty is not a dominant strategy. KYC would add external enforcement.
 
-- Восстановление с одного и того же снимка создаёт произвольное число
-  корректных ветвей. При повторном запросе из-за потери ACK второй вызов
-  способен ошибочно открыть секрет честного покупателя. Нужны устойчивые
-  идентификаторы продажи и неизменная повторная выдача.
-- Для ложного обвинения опасны несвязанные контексты и подмена получателя.
-  Доказательство знания не должно раскрывать ключ для других активов.
-  Выбор победителей зависит от доступности данных и цензуры перед снимком.
-- Первый магазин не получает гарантированного минимума. Передача всех
-  историй по BLE дорожает с глубиной. Сжатие доказательства не создаёт
-  деньги для выплат. **Отклонено.**
+- Restoring one snapshot supports arbitrarily many valid branches. A second challenge after ACK loss could expose an honest customer's secret. A durable sale identifier and identical reissue are essential.
+- Loose context binding and recipient substitution risk false blame. Extraction must leave unrelated assets safe. Selecting winners depends on data availability and censorship before the snapshot.
+- The first merchant has no guaranteed floor. Forwarding all histories costs more BLE capacity with depth. Compact proofs cannot fund a shortfall.
 
-## Б. Встречные кворумы и переносимый журнал
+**Decision.** Reject this design.
 
-Идея. На эпоху фиксируется комитет \(n=3f+1\) с залогами. Каждое решение
-подтверждают \(q=2f+1\) устройств. В журнале выдачи серийного номера
-свидетели подписывают либо новый лист, либо переход к следующему комитету.
-Пересечение двух кворумов не меньше \(2q-n=f+1\), значит, хотя бы один
-честный свидетель блокирует повтор. Для экономии можно было бы переносить
-по BLE только агрегатный корень журнала и обновлять его при встречах.
+## B. Intersecting quorums and a portable journal
 
-**Контрпример.** В двух изолированных парах нет даже трёх подписантов
-для \(f=1\). При независимом выборе локальных комитетов возможны два
-непересекающихся честных кворума. Сертификат корня журнала доказывает
-его подлинность и не указывает, какой из двух известных корней последний.
-Безопасная смена комитета сама требует пересечения либо доступного L1.
+Each epoch fixes a bonded committee of n = 3f + 1. Each decision requires q = 2f + 1 witnesses. Witnesses sign a new leaf in a serial issuance journal or a transfer to a new committee. Two quorums intersect in at least 2q − n = f + 1 members, including an honest witness who can stop a replay. To save bandwidth the phones could carry just an authenticated journal root over BLE and refresh at meetings.
 
-- Откат состояния подписанта делает его византийским. Новый радиопсевдоним
-  не даёт независимую долю честности. Залог и предварительная регистрация
-  сдерживают Sybil, но не гарантируют присутствие подписанта.
-- Комитет может не отвечать из-за обрыва, режима сна или сговора.
-  Молчание не служит доказательством вины. Наказание по таймауту позволяет
-  вредить честному свидетелю, который потерял сеть.
-- Для четырёх участников уже три исходные подписи Centrium требуют 10 119
-  байт без журнала. Ограничения BLE и энергии усиливают проблему доступности.
-  **Отклонено** при требовании всего двух телефонов на встрече.
+**Counterexample.** Two disconnected pairs do not even have the three signers needed at f = 1. Independently selected local committees can form disjoint honest quorums. A certified root authenticates a version. Two roots alone do not establish which one is current. Safe committee handoff itself needs overlap or an available L1.
 
-## В. Расчёт по границе достижимого множества
+- Rollback turns a witness into a Byzantine signer. A new radio pseudonym adds no independent honesty. Bonding and registration constrain Sybils without guaranteeing presence.
+- Radio loss, sleep or collusion can silence a committee. Silence cannot establish fault. Timeout penalties can punish disconnected honest witnesses.
+- Three original Centrium signatures already consume 10,119 bytes before journal data for n = 4. Energy and BLE constraints compound availability limits.
 
-Идея. Плательщик заранее выбирает граф допустимых передач и вес каждого
-получателя. Лицо, уступившее право, исключается из выплат. Граф допускает
-ветвление и слияние. Сеть агрегирует доказанные рёбра операцией объединения.
-Цена всех возможных развилок определяется до оплаты. Она равна наибольшему
-весу внешней границы множества вершин, достижимых внутри него из корня.
+**Decision.** Reject this design under the two-phone meeting requirement.
 
-**Первый раунд. Что ломалось.**
+## C. Settlement on the boundary of a reachable set
 
-| Ошибочная версия | Минимальный пример | Изменение |
+A sponsor commits to permitted transfers and recipient weights. A forwarder relinquishes its own payout. Routes can branch and merge. The network takes the union of proved edges. Before any handoff it prices all possible forks as the maximum weight of the outward boundary of a set reachable internally from the root.
+
+### First review
+
+| Flawed rule | Minimal example | Correction |
 |---|---|---|
-| Зарезервировать максимальный номинал | Корень расплатился с A и B по 5 | Нужны 10, даже если на честном пути имеется только один шаг |
-| Запретить две выплаты для сравнимых вершин DAG | Рёбра r→A, r→B, A→B. Напрямую оба могут быть терминалами | Достижимость в полном графе не означает обязательное прохождение A |
-| Считать все попарно совместимые вершины совместимыми одновременно | r→A, r→B, A→C, B→C. Любая пара из A,B,C может получить 5, все три вместе не могут | Приход в C делает хотя бы одну из A,B внутренней. Точное обеспечение 10 вместо 15 |
-| Платить при первом предъявлении, включая посредников | r→A предъявлено в блоке h, A→B в h+1 | Сразу необратимы только достигнутые стоки исходного графа. Остальные ждут закрытия |
-| Хранить один путь на конечный адрес | A→C и B→C сходятся, порядок доставки меняет множество выбывших | Объединять рёбра всех корректных путей. Новый путь к уже оплаченному стоку всё ещё может содержать новое ребро |
-| Выдавать требование на каждую продажу в одной вершине | Два кассира одного магазина одновременно отдают товар за один слот | Единица принятия есть (план, вершина). Одно устойчивое хранилище, один кассир на слот, повтор не является новой продажей |
-| Давать создателю плана определять ключи и секреты всех участников | Создатель подставляет известное ему открытие исходящего ребра жертвы | Каждую строку регистрирует её аккаунт собственной гибридной подписью. Кошелёк сверяет свои данные |
-| Называть устный локальный ACK финализацией | Сеть уже закрыла план, телефон всё ещё на старой высоте | Показывать условный статус, срок и последнюю проверенную высоту. На цепи есть только H, часы телефона не участвуют |
+| Reserve the largest denomination | Root pays A and B 5 each | Cover 10 even if an honest path is one hop |
+| Comparable vertices in a DAG cannot both be paid | r → A, r → B, A → B. Both direct recipients can be terminals | Reachability in the full graph need not imply traversal through A |
+| Every pair is compatible, so the whole set is compatible | r → A, r → B, A → C, B → C. Any pair of A, B, C can be paid 5, never all three | Reaching C makes A or B internal. The exact reserve is 10 instead of 15 |
+| Pay everyone on first presentation | r → A in block h, A → B in h + 1 | Only reached sinks of the original graph are immediately irrevocable. Others wait for closure |
+| Keep one path per final account | When A → C and B → C merge, arrival order would change who forfeits | Union every valid path. A path to a paid sink can still add an edge |
+| Allow a payout per sale at one vertex | Two cashiers release goods against the same slot | The acceptance unit is (plan, vertex). Use one durable store and one till per slot. A repeat is the same sale |
+| Let the sponsor choose all secrets and keys | The sponsor would know a victim's outgoing opening | Each account registers its own row with a hybrid signature. The wallet checks its own data |
+| Call local acknowledgement final | The plan has closed while the phone still sees a stale height | Display conditional status, deadline and last verified height. Only H matters on-chain |
 
-## Второй раунд для В
+## Second review of C
 
-**Скрытая ветвь после частичного возврата.** Если возвращать всё сверх
-текущих листьев, после r→A может неожиданно прийти r→B. Вместо этого
-сохраняем максимум по *всем* достижимым расширениям известных отправителей.
-У состояния «увидели r→A» множество обязательных отправителей равно {r},
-поэтому этот шаг сам по себе не разрешает такой возврат. Для
-r→A(9), A→B(4) доказательство второго ребра уже исключает A. Можно
-сразу вернуть 5 и заплатить 4. Для r→A(9), r→B(7), A→C(4), B→C(4)
-после r→A→C максимум падает с 16 до 11. Платим 4, возвращаем 5,
-держим 7 для B. Доказательство r→B→C делает реальным возврат ещё 7,
-повторного платежа C нет.
+**A hidden branch after a partial refund.** Refunding everything beyond current leaves after r → A leaves no provision for a later r → B. Instead retain the maximum across *all* reachable extensions of the known senders. Seeing r → A alone makes {r} mandatory and cannot justify this refund. With r → A(9), A → B(4), proving the second edge excludes A. Pay 4 and return 5 immediately. With r → A(9), r → B(7), A → C(4), B → C(4), observing r → A → C reduces the maximum from 16 to 11. Pay C 4, return 5 and keep 7 for B. Proving r → B → C releases another 7 without paying C twice.
 
-**Склеивание.** Раскрытия относятся к рёбрам, а не к единственному префиксу.
-Возможность собрать другой путь через ту же вершину заложена в область
-оптимизации. Корректная комбинация известных рёбер не создаёт нового
-исходящего разрешения. Копирование в другой план, сеть, позицию или строку
-нарушает проверку обязательства. Безусловную несвязуемость приносить в жертву
-незаметно нельзя. План и пути публичны.
+**Splicing.** Openings bind to edges independently of the prefix. Combining known edges through a shared vertex is already inside the optimization. It discloses no new outgoing authorization. Moving an opening to a different plan, chain, position or row breaks the commitment check. Plans and paths are public. There is no unlinkability claim.
 
-**Изъятие через сообщников.** Если владелец назначил A с номиналом 5 и разрешил
-A→B(5), A→C(5), компрометация A может стоить владельцу все 10. Утверждение
-«теряет максимум 5» ложно. Владелец явно подписывает точную верхнюю границу,
-видит её до открытия и выбирает адресатов. В ревизии v1 нет денежной награды
-за донос или списания средств третьего лица. Для запрета расширения ущерба
-посредника владелец может выбирать граф с суммой номиналов детей не выше
-номинала каждой некорневой вершины. Это достаточное ограничение, не
-универсальное требование. Нарушение порядка отправителем фиксируется только
-по предъявленным ветвям. Два скрытых открытия обнаружить невозможно.
+**Colluding participants.** If a sponsor assigns A 5 and authorizes A → B(5) and A → C(5), a compromised A can cost the sponsor 10. The sponsor sees the exact bound before signing and chooses recipients. Version 1 offers no reporting bounty and debits no third-party funds. To prevent an intermediary amplifying the loss, require each non-root vertex's child weights to sum to at most its weight. This is sufficient and optional. Only submitted branches can demonstrate misbehavior. Two hidden openings are unobservable.
 
-**Атакуем liveness.** Неявка участника на регистрацию задерживает активацию.
-Средства возвращаются при закрытии. Цензура до H и полное отсутствие связи
-оставляют риск всей покупки. Применяется конечный срок по блокам, ограничение
-размера графа и числа закрытий за блок. Внешний ретранслятор может оплатить
-подачу доказательства, но не изменить получателя. Занятое окно закрытия
-вызывает отказ при создании плана до приёма платежей.
+**Liveness.** An absent registrant delays activation. The reserve returns on expiry. Censorship through H or prolonged disconnection risks the full purchase. Use finite block deadlines and bounded graph size and closure load. An external presenter can pay for submission but cannot redirect the payout. Full closure buckets reject new plans before handoffs.
 
-**Откат и питание.** Утрата или восстановление состояния плательщика не
-увеличивает максимальную сумму выплат. Откат самого кассира снимает гарантию
-однократной выдачи товара. Выходящее сообщение фиксируется до первой
-радиопередачи, входящее до подписи ACK. Потеря связи означает неопределённость,
-допустим повтор тех же байтов. Сохранение таймера или удаление записи после
-ошибки опасно. Злоумышленник может расходовать время сканирования и блокировать
-радио. Размеры буферов ограничены, проверка и ручной повтор не устраняют
-физический отказ в обслуживании.
+**Rollback and power loss.** Loss or rollback of the sender's state cannot increase the maximum aggregate payout. Rolling back the cashier can break one-time fulfillment. Persist the outgoing packet before any radio write and the incoming one before signing an ACK. A disconnect leaves delivery uncertain. Retry the same bytes. A timer or deletion on failure cannot establish nondelivery. Radio interference can exhaust scan time. Bounded buffers, verification and manual retries cannot eliminate physical denial of service.
 
-**Вывод.** Вариант В проходит второй раунд только при явных границах
-[модели](WHITEPAPER.md). Нет обещания уникальности офлайн-копии, анонимности,
-защиты от компрометации самого получателя, достаточности одного номинала
-во всех графах или гарантированного включения. Далее подлежат проверке
-точность резерва против независимого перебора семейств платежей, неизменность
-итога при перестановках, безопасность сохранённого состояния и границы кодеков.
+**Decision.** C survives only within the [stated model](WHITEPAPER.md). It gives no guarantee of unique offline copies, anonymity, safety after compromising the recipient, universal single-denomination funding or timely inclusion. The implementation must check reserve exactness against independent enumeration, order independence, persistence and codec bounds.

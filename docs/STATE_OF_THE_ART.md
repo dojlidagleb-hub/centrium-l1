@@ -1,184 +1,95 @@
-# Офлайн-деньги. Где заканчивается гарантия
+# Offline money and the limits of a guarantee
 
-Исследовательский срез от 16 декабря 2026 года. Для этой задачи «офлайн»
-означает, что **обе стороны** в момент оплаты видят только друг друга. Допустимы
-подготовка до разрыва и доставка доказательства после него. Вопрос о финальности
-отделён от вопроса, можно ли передать следующему человеку то, что только что
-получил. Исходная реализация разобрана в [BASELINE](BASELINE.md).
+Research snapshot, 16 December 2026. Here **both parties** can reach only one another at payment time. Preparation before disconnection and delivery after reconnection are allowed. We distinguish an irrevocable payout from the ability to forward a claim immediately after receiving it. See the [baseline](BASELINE.md) for the original implementation.
 
-## 1. Как сравнивались работы
+## 1. How we compared the work
 
-Поиск по IACR ePrint, arXiv, материалам конференций, первичным документам
-BIS, центральных банков, Android, NIST, Bluetooth SIG и открытым спецификациям.
-Отдельно проверены запросы о collateral-backed offline payment guarantees,
-transferable e-cash lower bound, fork reconciliation, DAG, maximum-leaf
-out-tree, payee-specific collateral и payment channels. Проекты ниже служат
-сравнением по опубликованным свойствам. Анонсы производителей и препринты
-не имеют статуса проверенной гарантии. Непубличную прошивку e-CNY, внутренние
-спецификации поставщиков и всю патентную базу этот поиск не охватывает.
-Утверждение «единственная в мире конструкция» из него не следует.
+We searched IACR ePrint, arXiv, conference materials, primary documents from the BIS, central banks, Android, NIST and Bluetooth SIG, and open protocol specifications. Additional queries covered collateral-backed offline payment guarantees, transferable e-cash lower bounds, fork reconciliation, DAGs, maximum-leaf out-trees, payee-specific collateral and channels. The comparisons refer to published properties. Vendor announcements and preprints carry different evidence from independently reviewed implementations. This review cannot cover proprietary e-CNY firmware, internal vendor specifications or the entire patent record. It cannot establish world priority.
 
-### 1.1. Криптографические деньги
+### 1.1 Cryptographic cash
 
-| Первичный источник | Что удаётся передать или доказать | Что остаётся после клонирования |
+| Source | What the mechanism offers | What remains after cloning |
 |---|---|---|
-| [Chaum, Fiat, Naor, Untraceable Electronic Cash](https://www.wisdom.weizmann.ac.il/~naor/PAPERS/untrace.pdf) | Скрытие связи между снятием и покупкой. Разные ответы одной монеты позволяют выявлять нарушителя | Первому изолированному магазину не видна вторая стенограмма |
-| [Brands, CRYPTO '93](https://dblp.org/rec/conf/crypto/Brands93.html), [CWI, 1995](https://ir.cwi.nl/pub/5052/) | Компактные доказательства и разделение ролей пользователя и наблюдателя в кошельке | Независимые вызовы важны для извлечения. Обнаружение личности не возвращает товар автоматически |
-| [Camenisch, Hohenberger, Lysyanskaya, EUROCRYPT '05](https://research.ibm.com/publications/compact-e-cash) | Кошелёк на \(2^\ell\) монет с хранением \(O(\ell+k)\) бит в первой конструкции. Защита от ложного обвинения | Compact означает компактность кошелька. Из неё нельзя вывести произвольную повторную передачу одной монеты |
-| [Bauer, Fuchsbauer, Qian](https://opencryptology.org/2020/1400) | Специальная модель transferable e-cash и конструкция на билинейных группах с трассировкой | Нужно отличать возможность потратить полученную монету от возмещения всех конфликтующих ветвей |
-| [Compact and Divisible E-Cash with Threshold Issuance](https://arxiv.org/abs/2303.08221) | Банк реализован кворумом, доступны компактный и делимый варианты | Устойчивость выпуска не упорядочивает расход во время разделения |
-| [DECaMeL, препринт](https://opencryptology.org/2026/3329) | Предложены делимые деньги на модульных решётках | Делимость и постквантовая цель не дают кассе сведений о других кассах |
-| [Rivest, Shamir, PayWord](https://people.csail.mit.edu/rivest/pubs/RS96a.pdf) | Амортизация подписи однонаправленной хеш-цепочкой для продавца | Копия звена не создаёт независимый актив для следующего продавца |
-| [PayOff](https://arxiv.org/abs/2408.06956) | Частные офлайн-платежи, лимиты владения и меры против отказа защищённого элемента | Авторы прямо обсуждают рост сообщений и хранения при длительной работе без синхронизации |
-| [Offline Digital Euro](https://arxiv.org/abs/2407.13776), [платежи с secure element](https://opencryptology.org/2024/1746) | Доказательства Groth–Sahai и, во второй работе, перенос тяжёлой части на телефон при удалении токенов в SE | Удаление недоказуемо для модели, разрешающей снять копию всего состояния до удаления |
-| [Automatic Teller Machines for Offline E-cash](https://arxiv.org/abs/2604.10380) | Расширяет доступность снятия при недоступности банка | Выдача и последующая перепродажа одной копии имеют разные угрозы |
+| [Chaum, Fiat, Naor, Untraceable Electronic Cash](https://www.wisdom.weizmann.ac.il/~naor/PAPERS/untrace.pdf) | Hides links between withdrawal and spending. Different responses from a coin can expose misuse | An isolated merchant cannot see the second transcript |
+| [Brands, CRYPTO '93](https://dblp.org/rec/conf/crypto/Brands93.html), [CWI, 1995](https://ir.cwi.nl/pub/5052/) | Compact proofs and separation between the user and a wallet observer | Independent challenges matter for extraction. Identification alone cannot return goods |
+| [Camenisch, Hohenberger, Lysyanskaya, EUROCRYPT '05](https://research.ibm.com/publications/compact-e-cash) | The first construction stores a wallet of 2^ℓ coins in O(ℓ+k) bits and protects against framing | Wallet compactness does not imply arbitrary onward transfer of one coin |
+| [Bauer, Fuchsbauer, Qian](https://opencryptology.org/2020/1400) | A dedicated transferable e-cash model and a bilinear-group construction with tracing | Spending a received coin and compensating all conflicting branches are separate properties |
+| [Compact and Divisible E-Cash with Threshold Issuance](https://arxiv.org/abs/2303.08221) | Quorum issuance with compact and divisible variants | Resilient issuance cannot order disconnected spends |
+| [DECaMeL, preprint](https://opencryptology.org/2026/3329) | Proposes divisible cash on module lattices | Divisibility and a post-quantum objective reveal no other till's state |
+| [Rivest, Shamir, PayWord](https://people.csail.mit.edu/rivest/pubs/RS96a.pdf) | Amortizes a signature using a merchant-specific one-way hash chain | Copying a link creates no independent asset for another merchant |
+| [PayOff](https://arxiv.org/abs/2408.06956) | Private offline payments, holding limits and countermeasures for secure-element failure | The authors discuss message and storage growth with long disconnected intervals |
+| [Offline Digital Euro](https://arxiv.org/abs/2407.13776), [secure-element payments](https://opencryptology.org/2024/1746) | Groth–Sahai proofs and, in the second work, moving heavy computation to the phone while deleting tokens in the secure element | Deletion cannot be established in a model allowing a full prior snapshot |
+| [Automatic Teller Machines for Offline E-cash](https://arxiv.org/abs/2604.10380) | Extends withdrawal availability when the bank is unreachable | Issuance and repeated onward spending face distinct threats |
 
-Алгебраический пример границы извлечения. Для ответов \(z=r+cx\bmod q\)
-и \(z'=r+c'x\bmod q\) с общим обязательством, простым \(q\) и \(c\ne c'\)
-получаем \(x=(z-z')/(c-c')\). Это иллюстрация special soundness, а не
-полная схема Brands. При одинаковом вызове деление невозможно. Включение
-магазина, случайности и контекста в вызов уменьшает риск совпадения, но
-платёжеспособность владельца секрета из двух уравнений не следует.
+An algebraic illustration of extraction uses responses $z = r + cx \pmod q$ and $z' = r + c'x \pmod q$ for a common commitment, prime q and $c \ne c'$. This yields $x=(z-z')/(c-c')$. It illustrates special soundness and omits the rest of a Brands scheme. Equal challenges prevent division. Binding merchant, randomness and context into the challenge reduces the risk of equality. Neither equation establishes the secret holder's solvency.
 
-### 1.2. Что может сжать рекурсия
+### 1.2 What recursion can compress
 
-[Chaum и Pedersen, Transferred Cash Grows in Size](https://chaum.com/wp-content/uploads/2022/01/Chaum-Pedersen-1993-Chapter-Transferred-Cash-Grows-in-Size.pdf)
-дают нижние оценки при конкретных требованиях неотслеживаемости и
-идентификации. В частности, результат про безусловную неотслеживаемость
-нельзя объявлять нижней границей для всех вычислительно защищённых SNARK.
+[Chaum and Pedersen, Transferred Cash Grows in Size](https://chaum.com/wp-content/uploads/2022/01/Chaum-Pedersen-1993-Chapter-Transferred-Cash-Grows-in-Size.pdf) gives lower bounds under specific traceability and identification conditions. Its result for unconditional untraceability cannot be generalized to every computationally sound SNARK.
 
-| Семейство | Что сворачивается | За что всё равно приходится платить |
+| Family | Folded object | Costs still present |
 |---|---|---|
-| [Nova](https://opencryptology.org/2021/370) | Relaxed R1CS и накопитель IVC | Пересчёт шага, обязательства, конечный decider и хранение свидетеля |
-| [HyperNova](https://opencryptology.org/2023/573) | CCS и более гибкая арифметизация | Реальная схема хешей и подписей определяет размер MSM и память |
-| [ProtoStar](https://opencryptology.org/2023/620) | Накопление для протоколов со special soundness | Размер накопителя не равен полной цене передачи, проверки и доказывания |
-| [Sangria](https://zkproof.org/2023/02/21/sangria-a-folding-scheme-for-plonk/) | Свёртка ограничений PLONK | Нужен конкретный протокол завершения и анализ обязательств |
+| [Nova](https://opencryptology.org/2021/370) | Relaxed R1CS and IVC accumulator | Step computation, commitments, final decider and witness storage |
+| [HyperNova](https://opencryptology.org/2023/573) | CCS and a more flexible arithmetization | The actual signature and hash circuits determine multiscalar multiplication and memory costs |
+| [ProtoStar](https://opencryptology.org/2023/620) | Accumulation for protocols with special soundness | Accumulator size omits parts of the transmission, verification and proving cost |
+| [Sangria](https://zkproof.org/2023/02/21/sangria-a-folding-scheme-for-plonk/) | Folding PLONK constraints | A concrete finalization protocol and commitment analysis |
 
-Даже идеальный IVC доказывает существование корректного префикса. Обе копии
-могут вычислить корректные продолжения. Кроме того, получателю, желающему
-доказать факт развилки, могут понадобиться сами данные о рёбрах.
-[Мобильный эксперимент FibRace](https://arxiv.org/abs/2510.14693) охватывает
-1420 моделей, но вычисляет Fibonacci с Cairo M. Его время нельзя присвоить
-доказательству ML-DSA или нашему GATT-сеансу. Для кривых с дискретным
-логарифмом также потребуется отдельное обоснование постквантовой стойкости.
+Even ideal IVC proves that a valid prefix exists. Both copies can extend it validly. A party that needs to demonstrate branching may still require edge data. The [FibRace mobile study](https://arxiv.org/abs/2510.14693) covers 1,420 models but computes Fibonacci with Cairo M. Those times cannot stand in for ML-DSA proofs or a GATT session. Curve-based discrete-log constructions also require separate scrutiny under quantum threats.
 
-### 1.3. CBDC, коммерческие продукты и платёжные сети
+### 1.3 CBDCs, commercial products and payment networks
 
-| Система | Источник уверенности | Граница относительно двух изолированных телефонов |
+| System | Source of assurance | Boundary for two isolated phones |
 |---|---|---|
-| [BIS Polaris](https://www.bis.org/publications/project-polaris-handbook-offline-payments-cbdc) | Таксономия рисков, уровни офлайн-доступности, эксплуатационные меры | Справочник вариантов. Нельзя считать его доказательством безопасности реализации |
-| [BIS Tourbillon](https://www.bis.org/project/tourbillon) | Анонимность плательщика, обычные и квантово-стойкие слепые подписи | В конкретном прототипе PQ увеличил длительность в 5 раз и снизил пропускную способность в 200 раз. Эти коэффициенты неприменимы к Centrium |
-| [PBoC, Progress of R&D of E-CNY, копия отчёта](https://eastwind.es/wp-content/uploads/2021/07/e-CNY_Informe-de-impalntacion-del-POBC_julio-2021.pdf), [выступление главы PBoC](https://www.bis.org/speeches/20221031-speech-hong-kong-fintech-week-2022) | Двухуровневая розничная инфраструктура, исследование dual offline и аппаратных носителей | Из опубликованного описания нельзя вывести модель произвольного компрометирования и формулу выплат |
-| [Crunchfish, описание патента](https://www.crunchfish.com/crunchfish-receives-us-patent-for-the-initial-fundamental-digital-cash-innovation/) | Обе стороны хранят подписанное обязательство и могут независимо передать его серверу | Само обязательство не задаёт распределение при недостатке покрытия |
-| [Банк Англии, эксперимент](https://www.bankofengland.co.uk/report/2025/digital-pound-experiment-report-offline-payments), [ФРС, модель риска](https://www.federalreserve.gov/econres/feds/a-robust-risk-framework-for-offline-payments.htm) | Различные потоки оплаты, защищённые элементы, организационные лимиты | Вывод о финальности ограничен предпосылками прототипа |
-| [Cashu NUT-07](https://cashubtc.github.io/nuts/07/), [NUT-11](https://cashubtc.github.io/nuts/11/), [NUT-12](https://cashubtc.github.io/nuts/12/) | Состояние у mint, условие P2PK, проверяемая связь подписи и ключа | Проверка корректности подписи офлайн не даёт актуальности spent-set |
-| [Lightning BOLT 2](https://github.com/lightning/bolts/blob/master/02-peer-protocol.md), [watchtowers](https://github.com/lightninglabs/docs.lightning.engineering/blob/master/the-lightning-network/payment-channels/watchtowers.md) | Участники канала, отзыв состояний и временные ограничения | Требуются доступный маршрут и возможность реагировать при закрытии |
-| [Ark](https://ark-protocol.org/intro/vtxos/index.html), [covenant-less Ark](https://ark-protocol.org/intro/clark/index.html) | Деревья VTXO, оператор и односторонний выход | Срок жизни выходов и взаимодействие с оператором остаются частью модели |
-| [Statechains / Mercury](https://docs.mercurylayer.com/docs/intro/) | Обновление долей и сервис слепого совместного подписания | Обращение к сервису во время передачи существенно |
-| [BitVM2](https://bitvm.org/bitvm_bridge.pdf) | Оптимистическое исполнение и оспаривание в Bitcoin | Проверка спорного вычисления требует доступности данных и окна для возражения |
-| [Teechain](https://arxiv.org/abs/1707.05454), [Intrinsic Value Modules, препринт](https://arxiv.org/abs/2611.28928) | Доверенная граница исполнения, особые требования к состоянию | Отказ этой границы меняет саму модель |
-| [Brick](https://arxiv.org/abs/1905.11360), [Snappy](https://www.ndss-symposium.org/ndss-paper/snappy-fast-on-chain-payments-with-practical-collaterals/) | Наблюдатели канала или хранители состояния и залоги | Асинхронный канал и быстрое подтверждение не обеспечивают доступность свидетелей в радиусе пары |
-| [Nirvana](https://opencryptology.org/2022/872), [Reusable, Instant and Private Payment Guarantees](https://opencryptology.org/2023/583) | Сокрытие честных плательщиков, пороговое раскрытие при конфликте, переиспользуемые залоги | Нужна инфраструктура предоставления гарантий для мгновенных розничных платежей |
-| [Overdraft](https://arxiv.org/abs/2504.05143) | Кредитная сеть и оценка риска через репутацию | Вероятностный выбор риска полезен при неизвестном адресате, но не даёт гарантированного номинала |
-| [Offline Guarantee Protocol, открытая реализация](https://github.com/caiomodesti/offline-guarantee-protocol) | Сверка графа, детекция конфликтов, обеспечение до верхней границы | README предусматривает pro-rata при недостатке. В нашей задаче сумма задаётся **до** разрыва так, чтобы haircut допустимых терминалов был нулевым |
+| [BIS Polaris](https://www.bis.org/publications/project-polaris-handbook-offline-payments-cbdc) | Taxonomy of risks, offline levels and operational controls | A design handbook offers no implementation proof |
+| [BIS Tourbillon](https://www.bis.org/project/tourbillon) | Payer anonymity, conventional and quantum-resistant blind signatures | The experiment reported a fivefold duration increase and a 200-fold throughput decrease for its PQ design. These factors do not transfer to Centrium |
+| [PBoC, Progress of R&D of E-CNY, report copy](https://eastwind.es/wp-content/uploads/2021/07/e-CNY_Informe-de-impalntacion-del-POBC_julio-2021.pdf), [PBoC governor’s speech](https://www.bis.org/speeches/20221031-speech-hong-kong-fintech-week-2022) | Two-tier retail infrastructure, dual-offline and hardware research | Public descriptions do not establish a full-compromise model or payout formula |
+| [Crunchfish patent summary](https://www.crunchfish.com/crunchfish-receives-us-patent-for-the-initial-fundamental-digital-cash-innovation/) | Both sides retain a signed obligation and can submit it independently | The obligation alone leaves underfunded allocation open |
+| [Bank of England experiment](https://www.bankofengland.co.uk/report/2025/digital-pound-experiment-report-offline-payments), [Federal Reserve risk framework](https://www.federalreserve.gov/econres/feds/a-robust-risk-framework-for-offline-payments.htm) | Multiple payment flows, secure elements and operational limits | Finality conclusions depend on prototype assumptions |
+| [Cashu NUT-07](https://cashubtc.github.io/nuts/07/), [NUT-11](https://cashubtc.github.io/nuts/11/), [NUT-12](https://cashubtc.github.io/nuts/12/) | Mint state, P2PK conditions and provable signature/key relationships | A valid offline signature says nothing about spent-set freshness |
+| [Lightning BOLT 2](https://github.com/lightning/bolts/blob/master/02-peer-protocol.md), [watchtowers](https://github.com/lightninglabs/docs.lightning.engineering/blob/master/the-lightning-network/payment-channels/watchtowers.md) | Channel parties, state revocation and time constraints | Routing needs availability and closure may require action |
+| [Ark](https://ark-protocol.org/intro/vtxos/index.html), [covenant-less Ark](https://ark-protocol.org/intro/clark/index.html) | VTXO trees, an operator and unilateral exit | Output lifetimes and operator interaction remain relevant |
+| [Statechains / Mercury](https://docs.mercurylayer.com/docs/intro/) | Share updates and blind co-signing service | Service interaction at transfer is material |
+| [BitVM2](https://bitvm.org/bitvm_bridge.pdf) | Optimistic execution and disputes on Bitcoin | Dispute resolution needs data availability and a challenge window |
+| [Teechain](https://arxiv.org/abs/1707.05454), [Intrinsic Value Modules, preprint](https://arxiv.org/abs/2611.28928) | Trusted execution boundary with state requirements | Failure of that boundary changes the model |
+| [Brick](https://arxiv.org/abs/1905.11360), [Snappy](https://www.ndss-symposium.org/ndss-paper/snappy-fast-on-chain-payments-with-practical-collaterals/) | Channel observers or state keepers and collateral | Fast confirmation and asynchrony cannot ensure nearby witnesses |
+| [Nirvana](https://opencryptology.org/2022/872), [Reusable, Instant and Private Payment Guarantees](https://opencryptology.org/2023/583) | Privacy for honest payers, threshold disclosure on conflict, reusable deposits | Instant retail guarantees need supporting infrastructure |
+| [Overdraft](https://arxiv.org/abs/2504.05143) | A credit network with reputation-based risk assessment | Probabilistic risk selection is useful with unknown recipients but cannot ensure face value |
+| [Offline Guarantee Protocol implementation](https://github.com/caiomodesti/offline-guarantee-protocol) | Graph reconciliation, conflict detection and bounded funding | Its README allows pro rata allocation under insufficient coverage. Here the reserve is fixed before disconnection to cover every eligible terminal in full |
 
-### Дополнительная проверка близких конструкций
+### Additional close comparisons
 
-- [US20150278796A1](https://patents.google.com/patent/US20150278796A1/en)
-  описывает резервирование части баланса для параллельных офлайн-платежей
-  и подписанный сертификат. Сам принцип предварительного резерва давно
-  известен. Отдельный вопрос возникает при передаче требования дальше,
-  когда максимальное одновременное обязательство зависит от пересечений путей.
-- [Bank of Canada, A central bank digital currency for offline payments](https://www.bankofcanada.ca/2023/02/staff-analytical-note-2023-2/)
-  разграничивает типы автономности и отложенный расчёт. Frontier позволяет
-  передать полученное разрешение дальше до сверки, с заранее определённым
-  кругом участников. Приём остаётся условным до предъявления.
-- [Aghapour, Bahrami и Amini](https://d197for5662m48.cloudfront.net/documents/publicationstatus/250191/preprint_pdf/a6b5b07b853af33d6d6f1562eb27607c.pdf)
-  предлагают распространять идентификаторы расхода при случайных контактах
-  и экономить память фильтром Блума. Если компоненты не пересекались,
-  состояние расхода до покупки не доходит. В Frontier для расчёта покрытия
-  предполагается, что все разрешённые конфликты возможны.
-- У [OGP](https://github.com/caiomodesti/offline-guarantee-protocol) тоже есть
-  граф и порядок сверки конфликтующих требований. Существенна разница между
-  восстановленной историей и заранее утверждённым множеством потенциальных
-  направлений. Во втором случае до начала обмена можно проверить максимум
-  обязательств, при передаче прежний владелец уступает право, повторный вход
-  в тот же слот не создаёт второго требования.
+- [US20150278796A1](https://patents.google.com/patent/US20150278796A1/en) describes reserving part of a balance for concurrent offline payments and a signed certificate. Advance collateral has a long history. Onward transfer introduces a distinct question when overlapping routes determine the maximum simultaneous liability.
+- [Bank of Canada, A central bank digital currency for offline payments](https://www.bankofcanada.ca/2023/02/staff-analytical-note-2023-2/) distinguishes offline models and deferred settlement. Frontier allows onward transfer before reconciliation among known parties. Acceptance stays conditional until presentation.
+- [Aghapour, Bahrami and Amini](https://d197for5662m48.cloudfront.net/documents/publicationstatus/250191/preprint_pdf/a6b5b07b853af33d6d6f1562eb27607c.pdf) propose spreading spend identifiers during chance encounters and saving storage via a Bloom filter. Disjoint components cannot exchange spent-state before purchase. Frontier calculates coverage assuming every allowed conflict is possible.
+- [OGP](https://github.com/caiomodesti/offline-guarantee-protocol) also uses a graph and reconciliation rules for conflicting claims. A reconstructed history differs from a preauthorized set of potential directions. A preauthorization lets the parties check the maximum liability before exchanging messages. Forwarders relinquish their claims and another arrival at one slot cannot create a second credit.
 
-Эти совпадения сужают научную претензию до конкретного правила, теоремы
-о точном остатке и её реализации. Поиск не устанавливает патентоспособность.
+These overlaps narrow the research claim to a specific rule, the exact residual-reserve result and its implementation. The review does not establish patentability.
 
-### 1.4. Аппаратные и транспортные ограничения
+### 1.4 Hardware and transport limits
 
-[Android Keystore](https://developer.android.com/privacy-and-security/keystore)
-различает программный уровень, TEE и StrongBox. Изоляция ключа полезна даже
-тогда, когда скомпрометированное приложение может попросить ключ подписать два
-сообщения. [Проверка цепи](https://developer.android.com/privacy-and-security/security-key-attestation)
-должна выполняться внешней стороной с доверенным корнем, актуальным статусом
-отзыва, вызовом и анализом [первого достоверного расширения от корня](https://source.android.com/docs/security/features/keystore/attestation).
-Наличие сертификата не доказывает сохранность базы покупок и показания часов.
-[Trust Dies in Darkness](https://www.usenix.org/conference/usenixsecurity22/presentation/shakevsky),
-[Spill the TeA](https://www.usenix.org/system/files/usenixsecurity24-busch-tea.pdf)
-и [CLKSCREW](https://www.usenix.org/system/files/conference/usenixsecurity17/sec17-tang.pdf)
-мотивируют раздельные модели ошибок реализации, отката и физических сбоев.
-Эти результаты относятся к исследованным платформам.
+[Android Keystore](https://developer.android.com/privacy-and-security/keystore) distinguishes software, TEE and StrongBox. Isolation helps even where a compromised app can request two signatures. [Chain verification](https://developer.android.com/privacy-and-security/security-key-attestation) belongs on a separate trusted system with an authenticated root, fresh revocation information, a challenge and scrutiny of the [first trusted extension from the root](https://source.android.com/docs/security/features/keystore/attestation). The certificate cannot attest a purchase database or clock. [Trust Dies in Darkness](https://www.usenix.org/conference/usenixsecurity22/presentation/shakevsky), [Spill the TeA](https://www.usenix.org/system/files/usenixsecurity24-busch-tea.pdf) and [CLKSCREW](https://www.usenix.org/system/files/conference/usenixsecurity17/sec17-tang.pdf) motivate distinct models for implementation failures, rollback and physical fault conditions. Their findings concern the studied platforms.
 
-[Bundle Protocol v7](https://www.rfc-editor.org/rfc/rfc9171.html) и
-[epidemic routing](https://cseweb.ucsd.edu/~vahdat/papers/epidemic.pdf)
-объясняют ценность сохранения и повторной отправки. Размножение копий
-повышает доступность ценой батареи, корреляции контактов и места в очереди.
-При полном разделении ни одна стратегия gossip не гарантирует доставку к высоте H.
+[Bundle Protocol v7](https://www.rfc-editor.org/rfc/rfc9171.html) and [epidemic routing](https://cseweb.ucsd.edu/~vahdat/papers/epidemic.pdf) explain the value of store-and-forward delivery. Copies can improve availability while costing battery life, contact privacy and queue space. Under total partition no gossip strategy guarantees inclusion by H.
 
-Для [ATT Write Request](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/host/attribute-protocol--att-.html)
-3 байта занимает код операции и дескриптор. Значение атрибута ограничено 512
-байтами. На [Android 14+](https://developer.android.com/reference/android/bluetooth/BluetoothGatt)
-запрос MTU первым клиентом может приводить к запросу 517. В расчёте всегда
-используется подтверждённое значение. Нижняя оценка числа записей без заголовка
-приложения равна \(\lceil L/\min(512,MTU-3)\rceil\).
+An [ATT Write Request](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/host/attribute-protocol--att-.html) spends three bytes on opcode and handle. Its attribute value is limited to 512 bytes. On [Android 14+](https://developer.android.com/reference/android/bluetooth/BluetoothGatt) a first client MTU request can prompt a request for 517. Use the negotiated value. Ignoring application headers, the minimum write count is $\lceil L/\min(512,MTU-3)\rceil$.
 
-| Объект | Байт | MTU 23 | MTU 185 | MTU 247 | MTU 517 |
+| Object | Bytes | MTU 23 | MTU 185 | MTU 247 | MTU 517 |
 |---|---:|---:|---:|---:|---:|
-| [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final), открытый ключ | 1952 | 98 | 11 | 8 | 4 |
-| ML-DSA-65, подпись | 3309 | 166 | 19 | 14 | 7 |
-| Centrium, подпись Ed25519 + ML-DSA-65 | 3373 | 169 | 19 | 14 | 7 |
-| [SLH-DSA-SHA2-192s](https://csrc.nist.gov/pubs/fips/205/final), подпись | 16224 | 812 | 90 | 67 | 32 |
-| Одно раскрытие SHA-256 | 32 | 2 | 1 | 1 | 1 |
+| [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) public key | 1952 | 98 | 11 | 8 | 4 |
+| ML-DSA-65 signature | 3309 | 166 | 19 | 14 | 7 |
+| Centrium Ed25519 + ML-DSA-65 signature | 3373 | 169 | 19 | 14 | 7 |
+| [SLH-DSA-SHA2-192s](https://csrc.nist.gov/pubs/fips/205/final) signature | 16224 | 812 | 90 | 67 | 32 |
+| One SHA-256 opening | 32 | 2 | 1 | 1 | 1 |
 
-Это записи ATT, без повторов и служебного обмена. Пакеты канального уровня,
-мощность радиопередатчика и миллисекунды из этой таблицы не выводятся.
+These are ATT writes excluding retries and control traffic. The table cannot predict link-layer packets, transmit power or elapsed milliseconds.
 
-## 2. Четыре стены и один разрешимый вопрос
+## 2. Four limits and one tractable question
 
-1. **Клонирование.** Пусть до разделения есть обеспечение B. С полностью
-   копируемым плательщиком можно воспроизвести корректный локальный мир
-   для каждого из k раздельных честных получателей. Если каждый безусловно
-   получает v, при \(kv>B\) нарушается сохранение стоимости. Приватность
-   даже не нужна для этого противоречия. Условиями здесь являются свободный
-   выбор адресатов, отсутствие общей свежей памяти и необратимость обещания.
-   Внешняя страховка, конечная адресная ёмкость, честный кворум, лимит убытка
-   или некопируемое состояние меняют задачу.
-2. **Рост.** Для явной цепи квитанций расход линейный. В конкретных моделях
-   трассировки это существенная цена. В иных моделях можно сжать вычисление,
-   передвинуть данные в фазу подготовки либо ослабить то, что восстанавливается.
-3. **Время.** Копии одной локальной головы цепи не отличают остановившуюся
-   сеть от уже прошедшей высоту расчёта. Таймер телефона не доказывает
-   своевременность включения. Даже без часов два участника могут договориться
-   о байтах, но пропажа последнего ACK исключает общее знание результата.
-4. **PQ и питание.** Цена одной горячей подписи известна. Умножать её на
-   число переходов и пускать через MTU 23 дорого. Предварительно подписанные
-   обязательства позволяют заменить подпись открытием в ограниченной области.
-   Это расходует блоковое пространство и ограничивает выбор адресатов.
+1. **Copying.** Suppose collateral B exists before disconnection. A copyable payer can reproduce a valid local world for each of k isolated honest recipients. If each unconditionally receives v, then $kv>B$ violates conservation. The contradiction holds even without privacy. It assumes unrestricted recipient choice, no fresh shared memory and an irrevocable promise. External insurance, finite recipient capacity, an honest quorum, loss limits or noncopyable state change the problem.
+2. **Growth.** An explicit receipt chain costs linear space. This can be inherent in particular tracing models. Other models can compress computation, move data to preparation or reduce what must be recoverable.
+3. **Time.** Two devices sharing an old tip cannot distinguish a halted chain from one already past settlement. A phone timer cannot prove timely inclusion. Participants can agree on bytes without a clock, but loss of the last ACK prevents common knowledge of completion.
+4. **Post-quantum overhead and power.** Multiplying a full hot signature by the hop count is costly at MTU 23. Presigned commitments let a bounded system replace that signature with an opening at the cost of block space and recipient flexibility.
 
-**Выбранная задача.** На заданном ориентированном ациклическом графе заранее
-согласованных получателей каждый участник имеет один номинал. Пересылка
-уступает его требование, а клоны способны активировать любые разрешённые
-рёбра. Сколько нужно заблокировать, чтобы каждый вовремя предъявивший
-требование честный конечный получатель получил всю сумму? Сколько можно
-безопасно вернуть при поступлении частичных доказательств?
+**Chosen problem.** Each account in an agreed directed acyclic graph has one denomination. Forwarding relinquishes its claim. Clones may exercise every authorized edge. How much must be locked for every honest terminal whose evidence enters the ledger in time to receive the full amount? How much can safely return as partial evidence arrives?
 
-Близки [максимальные ориентированные деревья с большим числом листьев](https://www.cs.tau.ac.il/~nogaa/PDFS/maxleaf.pdf)
-и [взвешенные задачи о листьях](https://www.sciencedirect.com/science/article/abs/pii/S0020019017301035).
-Заимствуем комбинаторный объект открыто. Предмет проверки — его точное
-соответствие набору одновременно оплачиваемых требований, условная граница
-после наблюдения части рёбер и правила исполнения на L1. Сравнение не
-устанавливает мировой приоритет. См. [отбор и фальсификацию](DESIGN_REVIEW.md).
+Related combinatorial problems include [maximum-leaf directed trees](https://www.cs.tau.ac.il/~nogaa/PDFS/maxleaf.pdf) and [weighted leaf problems](https://www.sciencedirect.com/science/article/abs/pii/S0020019017301035). We use those concepts explicitly. The question is the exact correspondence with simultaneously payable claims, the conditional bound after partial edge observation and the L1 execution rule. The comparison cannot establish worldwide priority. See [design selection and falsification](DESIGN_REVIEW.md).

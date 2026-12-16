@@ -1,68 +1,25 @@
-# Исходная система Centrium L1
+# Centrium L1 before Frontier
 
-Срез от 15 декабря 2026 года, до изменений. Проверены локальный Git и
-[HEAD репозитория](https://github.com/dojlidagleb-hub/centrium-l1/tree/c591d33f1063b0832fcbb81cdedc667872607cb3).
-Оба указывают на `c591d33`. На этом срезе 50 коммитов, 103 отслеживаемых
-файла. Рабочая копия была чистой. Сборка `cargo build --workspace --locked`
-прошла в существующем образе `centrium-dev` с Rust 1.100.1.
+Snapshot taken on 15 December 2026 before any changes. The clean local checkout and [upstream HEAD](https://github.com/dojlidagleb-hub/centrium-l1/tree/c591d33f1063b0832fcbb81cdedc667872607cb3) both pointed to `c591d33`. That revision had 50 commits and 103 tracked files. `cargo build --workspace --locked` passed in the existing `centrium-dev` image with Rust 1.100.1.
 
-## Как движется одно распоряжение
+## Follow a transaction
 
-1. `centrium-rpc/src/wallet.rs` собирает `Tx`. `centrium-types/src/tx.rs`
-   кодирует его через commonware-codec. В пре-хеш Wire v3.1.1 входят версия,
-   домен, сеть, алгоритм, отпечаток ключа и длина. Внешние числа в пре-хеше
-   little-endian. Нельзя механически перенести эту конвенцию на внутренний
-   кодек. `AccountId` берётся из начальной политики и сохраняется при ротации.
-2. `centrium-crypto` применяет Ed25519 (ZIP-215 с отдельной проверкой
-   регистрируемого ключа), затем ML-DSA-65 над дайджестом, включающим первую
-   подпись. Размер 3373 байта. У холодной SLH-DSA-SHA2-192s размер 16224
-   байта. Сложные операции выполняются на отдельных стеках. Имеются
-   ACVP, Wycheproof, дифференциальная проверка с aws-lc-rs и набор Wire.
-3. `crx_sendTx` декодирует точные байты, допускает до 64 КиБ. Локальный
-   `TxSubmitter` передаёт их в `centrium-node/src/mempool.rs` и TxGossip.
-   Пул индексирует хеш и (отправитель, nonce), проверяет квоты и состояние,
-   допускает приоритетное вытеснение только после аутентификации. В исходной
-   конфигурации 4096 записей, 32 МиБ, 16 записей на аккаунт. Попадание в пул
-   само по себе ничего не переводит.
-4. `centrium-consensus/src/builder.rs` сортирует очереди по отправителю,
-   выбирает готовые операции, оставляет Lane 0 минимум 5% газа и 128 КиБ.
-   Бюджет блока 10 млн газа и 2 МиБ транзакций. `simplex_app.rs` использует
-   базовые незавершённые дельты при предложении, верификации и сертификации.
-   После финализации повторяется проверка, сохраняются состояние и блок.
-   `simplex_runner.rs` запускает Commonware Simplex. В рабочем режиме
-   используются гибридные голоса, перемешанный порядок лидеров, доказательства
-   эквивокации и периодические SLH-контрольные точки. Отдельная модель
-   стейка валидатора не даёт прав списывать залог телефона.
-5. `centrium-state/src/engine.rs` проверяет chain ID, минимальную комиссию,
-   nonce, sunset и подписи. До транзакций блока созревают Pending. Крупный
-   перевод новому адресату блокируется при превышении максимума из
-   1000 CRX и 10% баланса. По умолчанию окно составляет 43 200 блоков.
-   Freeze, CancelPending и холодные операции входят в Lane 0.
-   Базовая плата сгорает, остаток достаётся автору блока.
-6. `overlay.rs` объединяет данные redb и дельты в порядке ключей.
-   Корень состояния охватывает accounts, contacts, pending, meta.
-   Исходные инварианты равенства суммы locked и Pending, а также постоянства
-   эмиссии в 10¹⁸ базовых единицах требуют явного расширения для нового эскроу.
-   `BlockStore` и `StateStore` используют разные базы. Атомарность одной
-   записи redb не означает атомарность двух файлов при потере питания.
-7. Из пяти исходных методов RPC можно получить счёт, отложенные переводы,
-   блок и данные финализации, отправить подписанную транзакцию. Проверки
-   включения состояния конкретного кошелька на телефоне нет. В браузерном
-   демо и локальном генераторе существуют воспроизводимые тестовые ключи.
-   Их нельзя переносить в пользовательский APK.
+1. `centrium-rpc/src/wallet.rs` constructs a `Tx`. `centrium-types/src/tx.rs` encodes it with commonware-codec. The Wire v3.1.1 prehash covers version, domain, chain, algorithm, key fingerprint and length. Its outer integers are little-endian. The inner codec has its own rules. `AccountId` derives from the initial policy and survives rotation.
+2. `centrium-crypto` applies Ed25519 with ZIP-215 verification and separate registration checks, then ML-DSA-65 over a digest including the first signature. The pair takes 3,373 bytes. Cold SLH-DSA-SHA2-192s uses 16,224 bytes. Heavy operations run on separate stacks. Tests include ACVP, Wycheproof, differential checks against aws-lc-rs and Wire fixtures.
+3. `crx_sendTx` decodes exact bytes with a 64 KiB limit. The local `TxSubmitter` forwards them to `centrium-node/src/mempool.rs` and TxGossip. The pool indexes hashes and sender/nonce, tests quotas and state, and requires authentication before priority eviction. The base configuration limits entries to 4,096 total, 32 MiB and 16 per account. Pool admission alone moves no funds.
+4. `centrium-consensus/src/builder.rs` sorts by sender, selects ready transactions and reserves at least 5% of gas and 128 KiB for Lane 0. A block has 10 million gas and 2 MiB of transaction space. `simplex_app.rs` overlays unfinalized base deltas for proposal, verification and certification. Finalization rechecks execution and saves state and block. `simplex_runner.rs` runs Commonware Simplex with hybrid votes, shuffled leaders, equivocation evidence and periodic SLH checkpoints. The validator stake model confers no authority to debit a mobile escrow.
+5. `centrium-state/src/engine.rs` checks chain ID, minimum fee, nonce, sunset policy and signatures. Pending transfers mature before block transactions. Transfers to new recipients above max(1,000 CRX, 10% of balance) lock for a default 43,200 blocks. Freeze, CancelPending and cold operations use Lane 0. Base fees burn and the block author receives the remainder.
+6. `overlay.rs` merges redb and deltas in key order. The root covers accounts, contacts, pending and meta. Adding escrow requires extending the original equality of locked amounts and Pending, while preserving total supply of 10¹⁸ base units. `BlockStore` and `StateStore` use different databases. Atomicity within one redb transaction cannot ensure cross-file atomicity on power loss.
+7. Five original RPC methods retrieve an account, pending transfers, a block and finality data, or submit a signed transaction. The baseline lacks mobile account inclusion verification. The browser demo and local generator include reproducible development identities. Keep those out of user APKs.
 
-## Эволюция и границы
+## History and integration constraints
 
-| Диапазон | Что даёт новой системе | Что ещё необходимо |
+| Range | Existing capabilities | Required for Frontier |
 |---|---|---|
-| M0–M2, `3e48b29`…`1b0e126` | Cargo.lock, запрет unsafe, криптография, кодеки | Новые теги с отдельными пределами длины и общими векторами |
-| M3–M4, `cec4397`…`2fac12a` | Исполнение в памяти, redb, проверка эмиссии, приоритеты | Учитывать эскроу в том же переходе состояния, цене и admission |
-| M5–M6, `7714c91`…`879369a` | Симуляторы, живой TCP-кластер, BFT, контрольные точки | Исключить HTTP, аппаратное время и локальные признаки Android из консенсуса |
-| M7, `1ed9ec1`…`436478f` | Gossip, CLI, JSON-RPC, e2e | Синхронизация подтверждённого плана, доказательства и результата |
-| M8–M8.7, `c8c156c`…`c591d33` | Проверки детерминизма, fuzz, CI, Explorer, фильтр неисполняемых голов пула | Клиент Android отсутствовал. `testvectors/` только описывал передачу данных будущей команде |
+| M0–M2, `3e48b29`…`1b0e126` | Cargo.lock, unsafe prohibition, cryptography, codecs | Separate tags, length bounds and shared vectors |
+| M3–M4, `cec4397`…`2fac12a` | Memory execution, redb, supply checks, priorities | Include collateral in state transitions, pricing and admission |
+| M5–M6, `7714c91`…`879369a` | Simulators, live TCP cluster, BFT, checkpoints | Keep HTTP, hardware time and Android-local properties outside consensus |
+| M7, `1ed9ec1`…`436478f` | Gossip, CLI, JSON-RPC, end-to-end tests | Synchronize finalized plans, proofs and outcomes |
+| M8–M8.7, `c8c156c`…`c591d33` | Determinism, fuzzing, CI, explorer, blocked-head eviction | No Android client existed. `testvectors/` described a handoff to a future team |
 
-Существуют проверки смешанных последовательностей и аварий четырёх валидаторов,
-три cargo-fuzz цели и сценарий кошелька. Счётчики старой кампании из README
-относятся к исходной версии. Они не являются результатами испытаний новых кодеков.
-Новый формат требует согласованного обновления валидаторов и отдельной тестовой
-сети. Публикация через временный туннель не нужна для локальных проверок.
+The baseline included mixed transaction tests, four-validator fault tests, three cargo-fuzz targets and a wallet script. Historical counters in the [core history](CORE.md) apply only to those codecs. The new rules require coordinated validators and a separate network. Local testing needs no public tunnel.
