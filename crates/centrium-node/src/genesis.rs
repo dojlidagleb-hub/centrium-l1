@@ -4,7 +4,7 @@ use std::path::Path;
 use centrium_crypto::{HybridKeypair, SLH_SEED_PART_LEN, SlhKeypair};
 use centrium_state::{ChainParams, GenesisConfig};
 use centrium_types::{AccountId, AccountPolicy};
-use commonware_codec::Encode;
+use commonware_codec::{Copying, DecodeExt, Encode};
 use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519 as cw_ed25519;
 use serde::{Deserialize, Serialize};
@@ -178,7 +178,54 @@ pub fn generate_local_testnet(
     chain_id: u64,
     block_interval_ms: u64,
 ) -> Result<GenesisFile, String> {
-    let out_dir = out_dir.as_ref();
+    generate(
+        out_dir.as_ref(),
+        base_port,
+        chain_id,
+        block_interval_ms,
+        false,
+    )
+}
+
+/// Fresh validator secrets for isolated proof experiments. Account buckets
+/// remain deterministic test fixtures so the existing local faucet works.
+pub fn generate_ephemeral_testnet(
+    out_dir: impl AsRef<Path>,
+    base_port: u16,
+    chain_id: u64,
+    block_interval_ms: u64,
+) -> Result<GenesisFile, String> {
+    generate(
+        out_dir.as_ref(),
+        base_port,
+        chain_id,
+        block_interval_ms,
+        true,
+    )
+}
+
+fn random_seed<const N: usize>() -> Result<[u8; N], String> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|e| format!("OS randomness: {e}"))?;
+    Ok(bytes)
+}
+
+fn generate(
+    out_dir: &Path,
+    base_port: u16,
+    chain_id: u64,
+    block_interval_ms: u64,
+    fresh: bool,
+) -> Result<GenesisFile, String> {
+    if fresh
+        && (out_dir.join("genesis.json").exists()
+            || (0..4).any(|i| {
+                out_dir.join(format!("node{i}")).exists()
+                    || out_dir.join(format!("node{i}.json")).exists()
+            }))
+    {
+        return Err("use a fresh testnet directory".to_owned());
+    }
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
 
@@ -207,19 +254,40 @@ pub fn generate_local_testnet(
             .checked_add(u16::try_from(idx).map_err(|_| "validator index overflow".to_owned())?)
             .ok_or_else(|| "base_port overflow".to_owned())?;
         let seed = idx as u64;
-        let priv_key = cw_ed25519::PrivateKey::from_seed(seed);
+        let priv_key = if fresh {
+            cw_ed25519::PrivateKey::decode(Copying(random_seed::<32>()?.as_slice()))
+                .map_err(|e| format!("P2P key: {e}"))?
+        } else {
+            cw_ed25519::PrivateKey::from_seed(seed)
+        };
         let pub_key = priv_key.public_key();
         let val_seed = u8::try_from(idx).map_err(|_| "validator index overflow".to_owned())?;
         let mut hybrid_ed_seed = [0_u8; 32];
         hybrid_ed_seed[0] = val_seed.wrapping_add(11);
         let mut hybrid_pq_seed = [0_u8; 32];
         hybrid_pq_seed[0] = val_seed.wrapping_add(111);
+        if fresh {
+            hybrid_ed_seed = random_seed()?;
+            hybrid_pq_seed = random_seed()?;
+        }
         let hybrid_kp = HybridKeypair::from_seeds(hybrid_ed_seed, hybrid_pq_seed)
             .map_err(|e| format!("validator hybrid keygen: {e}"))?;
 
-        let slh_seed_a = [val_seed.wrapping_add(21); SLH_SEED_PART_LEN];
-        let slh_seed_b = [val_seed.wrapping_add(22); SLH_SEED_PART_LEN];
-        let slh_seed_c = [val_seed.wrapping_add(23); SLH_SEED_PART_LEN];
+        let slh_seed_a = if fresh {
+            random_seed()?
+        } else {
+            [val_seed.wrapping_add(21); SLH_SEED_PART_LEN]
+        };
+        let slh_seed_b = if fresh {
+            random_seed()?
+        } else {
+            [val_seed.wrapping_add(22); SLH_SEED_PART_LEN]
+        };
+        let slh_seed_c = if fresh {
+            random_seed()?
+        } else {
+            [val_seed.wrapping_add(23); SLH_SEED_PART_LEN]
+        };
         let slh_kp = SlhKeypair::from_seeds(slh_seed_a, slh_seed_b, slh_seed_c)
             .map_err(|e| format!("validator slh keygen: {e}"))?;
         let mut slh_seed_all = Vec::with_capacity(SLH_SEED_PART_LEN * 3);
@@ -273,7 +341,22 @@ pub fn generate_local_testnet(
     };
     genesis_file.save(&genesis_path)?;
     for (path, cfg) in &node_configs {
-        cfg.save(path)?;
+        if fresh {
+            let mut options = fs::OpenOptions::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let file = options
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(|e| e.to_string())?;
+            serde_json::to_writer_pretty(file, cfg).map_err(|e| e.to_string())?;
+        } else {
+            cfg.save(path)?;
+        }
     }
 
     Ok(genesis_file)
@@ -282,6 +365,27 @@ pub fn generate_local_testnet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ephemeral_testnets_are_independent_and_refuse_to_reuse_keys() {
+        let base = std::env::temp_dir().join(encode_hex(&random_seed::<16>().expect("entropy")));
+        let first = base.join("a");
+        let second = base.join("b");
+        let a = generate_ephemeral_testnet(&first, 25000, 7, 1000).expect("first");
+        let b = generate_ephemeral_testnet(&second, 25000, 7, 1000).expect("second");
+        for (x, y) in a.validators.iter().zip(b.validators) {
+            assert_ne!(x.consensus_pubkey_hex, y.consensus_pubkey_hex);
+            assert_ne!(x.hybrid_pubkey_hex, y.hybrid_pubkey_hex);
+            assert_ne!(x.slh_pubkey_hex, y.slh_pubkey_hex);
+            assert_eq!(x.proposer, y.proposer);
+        }
+        assert!(generate_ephemeral_testnet(&first, 25000, 7, 1000).is_err());
+        assert_eq!(
+            GenesisFile::load(first.join("genesis.json")).expect("read"),
+            a
+        );
+        fs::remove_dir_all(base).expect("test cleanup");
+    }
 
     #[test]
     fn generate_local_testnet_roundtrips_genesis_and_node_configs() {

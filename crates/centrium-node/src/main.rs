@@ -7,7 +7,7 @@ use centrium_node::{NodeConfig, generate_local_testnet, run_node};
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  centrium-node init-testnet --out <dir> [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>] [--rpc-addr <ip:port>]"
+        "Usage:\n  centrium-node init-testnet --out <dir> [--fresh-validators] [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>] [--rpc-addr <ip:port>]"
     );
 }
 
@@ -34,10 +34,15 @@ fn run_cli() -> Result<(), String> {
             let mut base_port: u16 = 26_600;
             let mut chain_id: u64 = 1;
             let mut block_interval_ms: u64 = 1_000;
+            let mut fresh = false;
 
             let mut i = 2usize;
             while i < args.len() {
                 match args[i].as_str() {
+                    "--fresh-validators" => {
+                        fresh = true;
+                        i += 1;
+                    }
                     "--out" => {
                         out_dir = Some(next_arg(&args, i, "--out")?);
                         i += 2;
@@ -68,7 +73,16 @@ fn run_cli() -> Result<(), String> {
             }
 
             let out = out_dir.ok_or_else(|| "--out <dir> is required".to_owned())?;
-            let genesis = generate_local_testnet(&out, base_port, chain_id, block_interval_ms)?;
+            let genesis = if fresh {
+                centrium_node::genesis::generate_ephemeral_testnet(
+                    &out,
+                    base_port,
+                    chain_id,
+                    block_interval_ms,
+                )?
+            } else {
+                generate_local_testnet(&out, base_port, chain_id, block_interval_ms)?
+            };
             println!(
                 "Initialized {}-validator testnet in {out} (chain_id={chain_id}, base_port={base_port})",
                 genesis.validators.len()

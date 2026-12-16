@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Container-only, disposable local testnet for scripts/android_pair.py.
-# Publish only 127.0.0.1:27700 on the host. All keys here are public testnet fixtures.
+# Publish only 127.0.0.1:27700 on the host. Fresh validator keys, public testnet faucet.
 set -euo pipefail
 umask 077
 NODE=/target/debug/centrium-node
@@ -11,7 +11,7 @@ if [[ ! -f /.dockerenv || ! -x "$NODE" || ! -x "$WALLET" ]]; then
   exit 2
 fi
 mkdir "$LAB"
-"$NODE" init-testnet --out "$LAB" --base-port 26700 --chain-id 1 --block-interval-ms 1000
+"$NODE" init-testnet --fresh-validators --out "$LAB" --base-port 26700 --chain-id 1 --block-interval-ms 1000
 "$WALLET" keygen --out "$LAB/faucet.json" --seed 1 >/dev/null
 pids=()
 stop() {
