@@ -139,6 +139,32 @@ impl Tree {
     }
 }
 
+/// Reconstruct the consensus root from a CFS1 byte string and a bottom-up path.
+pub fn plan_root(value: &[u8], path: &[(bool, [u8; 32])]) -> Result<Hash32, StateError> {
+    if path.len() > 64 || value.len() > 4708 {
+        return Err(StateError::Frontier("oversized inclusion proof"));
+    }
+    let book = centrium_frontier::Book::decode(value)?;
+    let prefix = if book.closed() { CLOSED } else { LIVE };
+    let key = [prefix, &book.plan().id()].concat();
+    let leaf = state_leaf_hash("meta", &key, value);
+    let mut node = Sha256::new()
+        .chain_update([0])
+        .chain_update(leaf.0)
+        .finalize()
+        .into();
+    for &(left, other) in path {
+        let (a, b) = if left { (other, node) } else { (node, other) };
+        node = Sha256::new()
+            .chain_update([1])
+            .chain_update(a)
+            .chain_update(b)
+            .finalize()
+            .into();
+    }
+    Ok(Hash32(node))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

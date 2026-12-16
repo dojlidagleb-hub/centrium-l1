@@ -1,5 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+mod receipt;
+
 use std::env;
 use std::process::ExitCode;
 
@@ -7,7 +9,7 @@ use centrium_node::{NodeConfig, generate_local_testnet, run_node};
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  centrium-node init-testnet --out <dir> [--fresh-validators] [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>] [--rpc-addr <ip:port>]"
+        "Usage:\n  centrium-node verify-receipt --proof <file.cfw> --pin <hex> [--min-height <u64>] [--plan <hex> --recipient <hex> --amount <base units>]\n  centrium-node init-testnet --out <dir> [--fresh-validators] [--base-port <u16>] [--chain-id <u64>] [--block-interval-ms <u64>]\n  centrium-node run --config <node.json> [--max-height <u64>] [--rpc-addr <ip:port>]"
     );
 }
 
@@ -89,6 +91,7 @@ fn run_cli() -> Result<(), String> {
             );
             Ok(())
         }
+        "verify-receipt" => receipt::command(&args[2..]),
         "run" => {
             let mut config_path: Option<String> = None;
             let mut max_height: Option<u64> = None;

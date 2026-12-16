@@ -25,3 +25,8 @@ __pycache__/
 node[0-9]*.json
 faucet.json
 *.cfw
+!/test-vectors/cfw1/*.cfw
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

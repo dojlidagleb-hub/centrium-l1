@@ -14,6 +14,8 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+centrium-frontier.workspace = true
+sha2.workspace = true
 getrandom.workspace = true
 centrium-consensus.workspace = true
 centrium-crypto.workspace = true
@@ -35,5 +37,4 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
-centrium-frontier.workspace = true
 p256.workspace = true
