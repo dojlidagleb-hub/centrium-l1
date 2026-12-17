@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="DEFAULT_CSP">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#080f16">
+<meta name="description" content="Check a Centrium testnet receipt in your browser. Verify hybrid validator signatures, state inclusion and exact payouts locally. No account or file upload.">
+<meta property="og:title" content="Centrium Verify · Can you prove a payment in airplane mode?">
+<meta property="og:image" content="https://dojlidagleb-hub.github.io/centrium-l1/assets/frontier-social.png">
+<meta property="og:description" content="Compare two signed blocks. Flip one bit. Verify the result locally, even offline.">
+<meta name="twitter:card" content="summary_large_image">
+<title>Centrium Verify · Testnet receipts</title>
+<link rel="icon" href="DATA_ICON">
+<style>INLINE_STYLE</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to work area</a>
+<header>
+  <div class="wrap head">
+    <a href="https://dojlidagleb-hub.github.io/centrium-l1/" class="brand" rel="noreferrer">BRAND_MARK Centrium <span>Verify</span></a>
+    <div class="head-actions">
+      <span class="status" id="offline-status">On this device</span>
+      <a class="button quiet" id="save-page" href="./index.html" download="Centrium-Verify.html"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Save offline</a>
+    </div>
+  </div>
+</header>
+<main class="wrap" id="content">
+  <div class="eyebrow">FRONTIER <span>/</span> RESEARCH TESTNET</div>
+  <h1 id="title">Verify a payment.</h1>
+  <p class="intro" id="intro">Compare signed blocks, change one bit or check your own receipt. Everything runs on this device.</p>
+  <noscript>Enable JavaScript to check signatures locally, or use the centrium-node verify-receipt command.</noscript>
+  <nav aria-label="Verification mode" id="modes">
+    <button data-mode="examples" aria-pressed="true">Explore samples</button>
+    <button data-mode="file" aria-pressed="false">Check a file</button>
+    <button data-mode="lab" aria-pressed="false">Route lab</button>
+  </nav>
+  <div id="examples">
+    <div id="cases" role="group" aria-label="Sample">
+      <button data-case="ready"><small>01 / BLOCK 29</small>Funded plan</button>
+      <button data-case="receipt" aria-pressed="true"><small>02 / BLOCK 149</small>Final payout</button>
+      <button data-case="gatt"><small>03 / BLOCK 119</small>Bluetooth relay</button>
+      <button data-case="block101"><small>04 / BLOCKS 101 + 103</small>Same credit twice?</button>
+    </div>
+  </div>
+  <div id="workspace">
+    <div class="column">
+      <form id="file-form" class="panel" hidden autocomplete="off">
+        <h2>Check your receipt</h2>
+        <p>Use the committee fingerprint you trust for this network. Get it independently from the operator.</p>
+        <label class="field" for="pin">Committee fingerprint</label>
+        <textarea id="pin" rows="2" maxlength="96" required spellcheck="false" autocapitalize="none" placeholder="64 hex digits from the trusted genesis"></textarea>
+        <label class="drop" id="drop" for="source">
+          <strong id="file-name">Choose a .cfw file</strong>
+          <span id="file-info">Or drop it here · max 700,000 bytes</span>
+          <input type="file" id="source" accept=".cfw,application/octet-stream">
+        </label>
+        <label class="order-toggle"><input type="checkbox" id="exact"> Require an exact payout</label>
+        <fieldset id="order-fields" hidden disabled>
+          <legend class="sr">Order requirements</legend>
+          <label class="field" for="plan">Expected plan ID</label>
+          <textarea id="plan" rows="2" maxlength="96" required spellcheck="false" autocapitalize="none" placeholder="64 hex digits"></textarea>
+          <label class="field" for="who">Recipient account</label>
+          <textarea id="who" rows="2" maxlength="96" required spellcheck="false" autocapitalize="none" placeholder="64 hex digits"></textarea>
+          <div class="fields">
+            <div><label class="field" for="amount">Amount in CRX</label><input id="amount" required inputmode="decimal" maxlength="16" placeholder="4.000000001"></div>
+            <div><label class="field" for="floor">Minimum block</label><input id="floor" required inputmode="numeric" maxlength="19" value="1"></div>
+          </div>
+        </fieldset>
+        <button class="button primary full" type="submit" id="submit">Verify on this device</button>
+        <button type="reset" class="subtle">Clear file and inputs</button>
+        <p class="note">No upload, account, analytics or server check. Only the selected file is read. A valid receipt cannot establish that an order is new.</p>
+      </form>
+      <div class="panel" id="guide">
+        <div class="eyebrow" id="story-tag">TESTNET SAMPLE</div>
+        <h2 id="story-title">Where did 16 CRX go?</h2>
+        <p id="story-text"></p>
+        <div id="comparison" hidden></div>
+        <div class="action-row">
+          <button id="alter" class="button primary" disabled>Flip one bit &amp; verify</button>
+          <button id="sample-save" class="button quiet" disabled>Save .cfw</button>
+        </div>
+      </div>
+      <div id="steps" class="panel" hidden>
+        <h2>Checks performed</h2>
+        <div id="step-items"></div>
+      </div>
+    </div>
+    <div id="result" class="panel result" role="region" aria-label="Receipt result">
+      <p>Waiting for local verification…</p>
+    </div>
+  </div>
+  <section id="lab" hidden aria-label="Route simulation">
+    <div class="panel routes">
+      <div class="eyebrow">SIMULATION <span>/</span> NO SIGNATURES</div>
+      <h2>Two routes, one shop</h2>
+      <p>The sponsor reserves 9 CRX for Ben and 7 for Dee. Either can pass their claim to the same shop for 4 CRX.</p>
+      <svg id="graph" viewBox="0 0 500 244" role="img" aria-labelledby="graph-title graph-desc">
+        <title id="graph-title">The four-account plan</title>
+        <desc id="graph-desc">The sponsor can reach Ben and Dee. Both can reach the shop.</desc>
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#657c92" d="M0 0 10 5 0 10z"/></marker>
+          <marker id="sentArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#65e8c9" d="M0 0 10 5 0 10z"/></marker>
+        </defs>
+        <path id="edge01" class="edge" d="M98 110 188 56"/><path id="edge02" class="edge" d="M98 136 188 189"/>
+        <path id="edge13" class="edge" d="M308 56 398 110"/><path id="edge23" class="edge" d="M308 189 398 136"/>
+        <g transform="translate(54 122)"><rect x="-51" y="-32" rx="16" width="102" height="64"/><text y="-6">Sponsor</text><text y="17">16 CRX</text></g>
+        <g transform="translate(248 45)" id="node1"><rect x="-53" y="-32" rx="16" width="106" height="64"/><text y="-6">Ben</text><text y="17">9 CRX</text></g>
+        <g transform="translate(248 199)" id="node2"><rect x="-53" y="-32" rx="16" width="106" height="64"/><text y="-6">Dee</text><text y="17">7 CRX</text></g>
+        <g transform="translate(449 122)" id="node3"><rect x="-48" y="-32" rx="16" width="96" height="64"/><text y="-6">Shop</text><text y="17">4 CRX</text></g>
+      </svg>
+      <h3>Submit a path</h3>
+      <div class="paths">
+        <button class="button quiet" data-route="1">To Ben</button>
+        <button class="button quiet" data-route="2">To Dee</button>
+        <button class="button quiet" data-route="13">Ben → Shop</button>
+        <button class="button quiet" data-route="23">Dee → Shop</button>
+      </div>
+      <div class="action-row">
+        <button class="button primary" id="close">Close the plan</button>
+        <button class="button quiet" id="reset">Start over</button>
+      </div>
+    </div>
+    <div class="panel result" id="lab-output" aria-live="polite"></div>
+  </section>
+  <div class="sr" id="announcement" aria-live="polite" aria-atomic="true"></div>
+  <section class="boundaries">
+    <h2>What a receipt proves</h2>
+    <p>A valid file proves a plan’s state at one signed block, assuming a trusted committee and correct validators. It cannot show the latest balance, identify the presenter or prove a payment has never been used. Use a shared checkout register to record accepted credits.</p>
+    <p>These examples use public test keys and CRX with no monetary value. This verifier is experimental and has no independent audit.</p>
+  </section>
+</main>
+<footer class="wrap">
+  <a href="https://github.com/dojlidagleb-hub/centrium-l1/blob/main/docs/RECEIPTS.md">Read the format ↗</a>
+  <a href="https://github.com/dojlidagleb-hub/centrium-l1/tree/main/tools/receipt-web">Source &amp; tests ↗</a>
+  <a href="https://github.com/dojlidagleb-hub/centrium-l1/releases/latest">Android release ↗</a>
+  <details><summary>Licenses</summary><pre>INLINE_LICENSES</pre></details>
+</footer>
+<script>INLINE_CODE</script>
+</body>
+</html>
