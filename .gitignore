@@ -31,7 +31,11 @@ node_modules/
 # Never publish locally generated validator or faucet secrets.
 node[0-9]*.json
 faucet.json
+# Unsettled Frontier paths disclose the openings needed for presentation.
+*.cfr
 *.cfw
+!/test-vectors/relay/*.cfw
+!/test-vectors/relay/*.cfr
 !/test-vectors/cfw1/*.cfw
 !/tools/receipt-web/fixtures/gatt.cfw
 *.sqlite

@@ -1,6 +1,6 @@
 use centrium_types::{AccountId, Hash32, SignedTx};
 use commonware_codec::Encode;
-use jsonrpsee::core::client::ClientT;
+use jsonrpsee::core::client::{ClientT, Error as ClientError};
 use jsonrpsee::core::params::ArrayParams;
 use jsonrpsee::http_client::{HttpClient, HttpClientBuilder};
 
@@ -48,6 +48,29 @@ impl CrxRpcClient {
             .map_err(|e| e.to_string())
     }
 
+    /// Fetches untrusted CFW1 bytes. Callers must verify the committee pin,
+    /// inclusion, plan ID and height before using this snapshot.
+    pub async fn get_frontier_proof(&self, id: &Hash32) -> Result<Option<Vec<u8>>, String> {
+        let mut retries = 3;
+        loop {
+            let mut params = ArrayParams::new();
+            params
+                .insert(encode_hex(id.as_bytes()))
+                .map_err(|e| e.to_string())?;
+            let result: Result<Option<String>, _> =
+                self.inner.request("crx_getFrontierProof", params).await;
+            match result {
+                Ok(proof) => return proof.as_deref().map(crate::decode_hex).transpose(),
+                // A block can commit between the state and certificate writes.
+                Err(ClientError::Call(e)) if e.code() == -32002 && retries > 0 => {
+                    retries -= 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(e) => return Err(format!("crx_getFrontierProof failed: {e}")),
+            }
+        }
+    }
+
     /// Calls `crx_getAccount` for `id`.
     pub async fn get_account(&self, id: &AccountId) -> Result<Option<AccountView>, String> {
         let mut params = ArrayParams::new();
@@ -58,6 +81,18 @@ impl CrxRpcClient {
             .request("crx_getAccount", params)
             .await
             .map_err(|e| format!("crx_getAccount failed: {e}"))
+    }
+
+    /// Returns the indexed finalized height, or None for an unknown transaction.
+    pub async fn get_tx_height(&self, hash: &Hash32) -> Result<Option<u64>, String> {
+        let mut params = ArrayParams::new();
+        params
+            .insert(encode_hex(hash.as_bytes()))
+            .map_err(|e| e.to_string())?;
+        self.inner
+            .request("crx_getTxHeight", params)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Calls `crx_getPending` optionally filtered by `pending_id` or `AccountId` hex.

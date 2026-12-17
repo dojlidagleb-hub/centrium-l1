@@ -104,6 +104,7 @@ async fn rpc_server_serves_all_five_crx_methods_over_http() {
         signature: TxSignature::Hot(transfer_sig),
     };
     let expected_pending_id = Pending::compute_id(&signed_transfer.tx_hash());
+    let included_hash = signed_transfer.tx_hash();
 
     let built = build_block(
         &store,
@@ -178,6 +179,8 @@ async fn rpc_server_serves_all_five_crx_methods_over_http() {
     );
 
     // 2. crx_getPending (all, by pending_id, by account_id)
+    assert_eq!(client.get_tx_height(&included_hash).await.unwrap(), Some(1));
+    assert_eq!(client.get_tx_height(&Hash32::ZERO).await.unwrap(), None);
     let all_pendings = client.get_pending(None).await.expect("all pendings");
     assert_eq!(all_pendings.len(), 1);
     let pid_hex = encode_hex(expected_pending_id.as_bytes());

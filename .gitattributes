@@ -6,3 +6,4 @@ android/gradlew text eol=lf
 android/gradlew.bat text eol=crlf
 *.jar binary
 *.cfw binary
+*.cfr binary

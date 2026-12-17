@@ -1,0 +1,59 @@
+{
+  "pin": "8a63dac273463e46fb97818ca74775b4d33ca9370cf769a5ed94372243f327da",
+  "preview": {
+    "amount": 4000000000,
+    "chain": 17,
+    "deadline": 122,
+    "height": 4,
+    "path_sha256": "da718c825dcd6e0b999b0edf45be6419f955a976a2ebc08a6c0fa5846a5a4322",
+    "plan": "1a30985bdccbd4ec3ec288df37f0dcdb6a7dfb1c97ecb03397d576df288fff6d",
+    "projected_locked": 0,
+    "projected_refund": 5000000000,
+    "recipient": "a816d71c7efeaef2714fe9967263f311f41c655d658247d902d617a699920308",
+    "status": "preview"
+  },
+  "repeat": {
+    "amount": 4000000000,
+    "chain": 17,
+    "credit_id": "5144e8db6b36cb7f9f00878e59b4b6372c3bdcb9997fdf750836029bd7d244af",
+    "deadline": 122,
+    "height": 5,
+    "path_sha256": "da718c825dcd6e0b999b0edf45be6419f955a976a2ebc08a6c0fa5846a5a4322",
+    "plan": "1a30985bdccbd4ec3ec288df37f0dcdb6a7dfb1c97ecb03397d576df288fff6d",
+    "recipient": "a816d71c7efeaef2714fe9967263f311f41c655d658247d902d617a699920308",
+    "status": "already_paid"
+  },
+  "submission": {
+    "amount": 4000000000,
+    "chain": 17,
+    "credit_id": "5144e8db6b36cb7f9f00878e59b4b6372c3bdcb9997fdf750836029bd7d244af",
+    "deadline": 122,
+    "height": 5,
+    "path_sha256": "da718c825dcd6e0b999b0edf45be6419f955a976a2ebc08a6c0fa5846a5a4322",
+    "plan": "1a30985bdccbd4ec3ec288df37f0dcdb6a7dfb1c97ecb03397d576df288fff6d",
+    "recipient": "a816d71c7efeaef2714fe9967263f311f41c655d658247d902d617a699920308",
+    "signed_fee": 1000,
+    "status": "paid",
+    "submitted_tx": "9b90ecb5cab9d00387d1f9877b3d1211db93a5539961640d80aa7873f66d7c0f"
+  },
+  "testnet_only": true,
+  "verified_receipt": {
+    "block": "fee6e34143a064b115310398800937cddc555004c2970998c2a1a5b18065e3e1",
+    "chain": 17,
+    "closed": false,
+    "committee": 4,
+    "credits": [
+      {
+        "account": "a816d71c7efeaef2714fe9967263f311f41c655d658247d902d617a699920308",
+        "amount": 4000000000,
+        "credit_id": "5144e8db6b36cb7f9f00878e59b4b6372c3bdcb9997fdf750836029bd7d244af"
+      }
+    ],
+    "height": 5,
+    "locked": 0,
+    "matched_credit_id": "5144e8db6b36cb7f9f00878e59b4b6372c3bdcb9997fdf750836029bd7d244af",
+    "plan": "1a30985bdccbd4ec3ec288df37f0dcdb6a7dfb1c97ecb03397d576df288fff6d",
+    "refunded": 5000000000,
+    "signers": 3
+  }
+}

@@ -1,5 +1,12 @@
 # Centrium Frontier v1 shared transcript
 
+The [relay fixture](relay/demo.json) records a disposable network with a 102-byte
+[two-hop path](relay/sale.cfr) and [before](relay/ready.cfw) and [after](relay/paid.cfw)
+snapshots. Its disclosed openings are public test data. Never use them in a live
+plan. Android reads these four files from the test classpath. No generated local
+artifacts or wallet keys are needed. Fresh runs of [the courier demo](../docs/RELAY.md)
+have different validator keys and credit IDs.
+
 [centrium_protocol_vectors.json](centrium_protocol_vectors.json) is a public
 positive transcript, shared by Rust and Kotlin. Binary fields are lowercase
 hex. Array positions are vertex indices. Integers outside binary fields are

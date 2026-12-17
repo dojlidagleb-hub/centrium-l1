@@ -47,14 +47,14 @@ impl<'a> Input<'a> {
     }
 }
 
-struct Checked {
-    header: BlockHeader,
-    book: Book,
+pub(super) struct Checked {
+    pub(super) header: BlockHeader,
+    pub(super) book: Book,
     votes: usize,
     n: usize,
 }
 
-fn verify(raw: &[u8], pin: &[u8; 32]) -> Result<Checked, String> {
+pub(super) fn verify(raw: &[u8], pin: &[u8; 32]) -> Result<Checked, String> {
     let mut r = Input(raw);
     if raw.len() as u64 > LIMIT || r.take(4)? != b"CFW1" {
         return Err("invalid CFW1".into());
@@ -145,6 +145,27 @@ fn verify(raw: &[u8], pin: &[u8; 32]) -> Result<Checked, String> {
     })
 }
 
+pub(super) fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(LIMIT + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    Ok(raw)
+}
+
+pub(super) fn credit_id(pin: &[u8; 32], plan: &[u8; 32], account: &[u8; 32]) -> String {
+    // Stable across certificates, heights and relay paths for this one slot.
+    let id = Sha256::new()
+        .chain_update(b"CRX-FRONTIER-CREDIT-1")
+        .chain_update(pin)
+        .chain_update(plan)
+        .chain_update(account)
+        .finalize();
+    encode_hex(&id)
+}
+
 pub(super) fn command(args: &[String]) -> Result<(), String> {
     let mut fields = BTreeMap::new();
     for pair in args.chunks(2) {
@@ -164,12 +185,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
         .unwrap_or(&"1")
         .parse::<u64>()
         .map_err(|_| "invalid minimum height")?;
-    let mut raw = Vec::new();
-    File::open(fields.get("--proof").ok_or("missing --proof")?)
-        .map_err(|e| e.to_string())?
-        .take(LIMIT + 1)
-        .read_to_end(&mut raw)
-        .map_err(|e| e.to_string())?;
+    let raw = read_file(fields.get("--proof").ok_or("missing --proof")?)?;
     let Checked {
         header,
         book,
@@ -198,14 +214,7 @@ pub(super) fn command(args: &[String]) -> Result<(), String> {
         if book.paid() & (1 << i) == 0 {
             continue;
         }
-        // Stable across certificates, heights and relay paths for this one slot.
-        let id = Sha256::new()
-            .chain_update(b"CRX-FRONTIER-CREDIT-1")
-            .chain_update(pin)
-            .chain_update(plan.id())
-            .chain_update(node.account)
-            .finalize();
-        let credit = encode_hex(&id);
+        let credit = credit_id(&pin, &plan.id(), &node.account);
         if expected == Some((node.account, node.weight)) {
             matched = Some(credit.clone());
         }

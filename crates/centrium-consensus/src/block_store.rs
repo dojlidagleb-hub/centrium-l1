@@ -11,6 +11,8 @@ use crate::fault_proof::FaultProof;
 
 const BLOCKS_BY_HASH: TableDefinition<&[u8], &[u8]> = TableDefinition::new("blocks_by_hash");
 const BLOCKS_BY_HEIGHT: TableDefinition<u64, &[u8]> = TableDefinition::new("blocks_by_height");
+// Derived lookup only. The block, certificate and transaction positions commit together.
+const TX_HEIGHTS: TableDefinition<&[u8], u64> = TableDefinition::new("tx_heights_v1");
 const FINALIZATIONS_BY_HEIGHT: TableDefinition<u64, &[u8]> =
     TableDefinition::new("finalizations_by_height");
 const SLH_CHECKPOINTS_BY_HEIGHT: TableDefinition<u64, &[u8]> =
@@ -70,6 +72,7 @@ impl BlockStore {
         {
             let _ = write_txn.open_table(BLOCKS_BY_HASH)?;
             let _ = write_txn.open_table(BLOCKS_BY_HEIGHT)?;
+            let _ = write_txn.open_table(TX_HEIGHTS)?;
             let _ = write_txn.open_table(FINALIZATIONS_BY_HEIGHT)?;
             let _ = write_txn.open_table(SLH_CHECKPOINTS_BY_HEIGHT)?;
             let _ = write_txn.open_table(FAULT_PROOFS)?;
@@ -171,6 +174,12 @@ impl BlockStore {
 
             by_hash.insert(block_hash.as_bytes().as_slice(), encoded_block.as_ref())?;
             by_height.insert(block.header.height, block_hash.as_bytes().as_slice())?;
+            if !block.txs.is_empty() {
+                let mut positions = write_txn.open_table(TX_HEIGHTS)?;
+                for tx in &block.txs {
+                    positions.insert(tx.tx_hash().as_bytes().as_slice(), block.header.height)?;
+                }
+            }
             if let Some(cert_bytes) = finalization_cert {
                 certs.insert(block.header.height, cert_bytes)?;
             }
@@ -179,6 +188,16 @@ impl BlockStore {
         }
         write_txn.commit()?;
         Ok(block_hash)
+    }
+
+    /// Finalized inclusion for transactions indexed since this store was upgraded.
+    /// A missing key is not evidence of rejection or absence in older blocks.
+    pub fn transaction_height(&self, hash: &Hash32) -> Result<Option<u64>, ConsensusError> {
+        let read = self.db.begin_read()?;
+        let positions = read.open_table(TX_HEIGHTS)?;
+        Ok(positions
+            .get(hash.as_bytes().as_slice())?
+            .map(|v| v.value()))
     }
 
     /// Looks up a finalized block by its header hash.

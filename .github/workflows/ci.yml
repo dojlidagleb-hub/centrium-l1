@@ -88,6 +88,9 @@ jobs:
       - name: Run 4-node Hybrid PQ RPC & Wallet E2E cluster gate
         run: bash ./scripts/e2e_cluster.sh
 
+      - name: Relay one offline payment through an independent fee payer
+        run: cargo test --locked -p centrium-node --test relay -- --ignored
+
       - name: Install JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:

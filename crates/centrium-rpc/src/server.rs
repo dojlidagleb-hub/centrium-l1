@@ -189,6 +189,23 @@ pub fn build_rpc_module(ctx: RpcContext) -> Result<RpcModule<RpcContext>, String
         .map_err(|e| format!("failed registering crx_getPending: {e}"))?;
 
     module
+        .register_method("crx_getTxHeight", |params, ctx, _| {
+            let input: String = params
+                .one()
+                .map_err(|_| rpc_err(ERR_INVALID_PARAMS, "expected tx hash"))?;
+            if input.len() != 64 {
+                return Err(rpc_err(ERR_INVALID_PARAMS, "expected 32-byte tx hash"));
+            }
+            let hash = Hash32(decode_hex_32(&input).map_err(|e| rpc_err(ERR_INVALID_PARAMS, e))?);
+            ctx.block_store
+                .lock()
+                .map_err(|_| rpc_err(ERR_INTERNAL, "block store lock"))?
+                .transaction_height(&hash)
+                .map_err(|e| rpc_err(ERR_INTERNAL, e.to_string()))
+        })
+        .map_err(|e| format!("failed registering crx_getTxHeight: {e}"))?;
+
+    module
         .register_method("crx_getBlock", |params, ctx, _| {
             let selector: Value = if params.as_str().is_none() {
                 Value::String("latest".to_owned())
