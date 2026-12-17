@@ -12,8 +12,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal class CheckedFile(val bytes: ByteArray, val witness: Witness,
-    val sample: Boolean = false, val tamperRejected: Boolean = false)
+internal class CheckedFile(
+    val bytes: ByteArray,
+    val witness: Witness,
+    val sample: Boolean = false,
+    val tamperRejected: Boolean = false
+)
 
 internal data class Screen(
     val installation: Installation? = null,
@@ -21,7 +25,17 @@ internal data class Screen(
     val busy: String? = "Opening storage",
     val notice: String = "",
     val proof: CheckedFile? = null,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val pendingInvite: QrPayload.PlanInvite? = null,
+    val pendingInviteStatus: String? = null,
+    val lastOrderResult: OrderImportResult? = null,
+    val selectedOrderId: String? = null,
+    val lastError: String? = null,
+    val isInitializing: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val haptics: Boolean = true,
+    val hideBalance: Boolean = false,
+    val deadlineAlerts: Boolean = true
 )
 
 internal class WalletModel(private val app: Application) : AndroidViewModel(app) {
@@ -34,7 +48,17 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
             try {
                 val install = withContext(Dispatchers.IO) { Installation.open(app) }
                 val view = withContext(Dispatchers.IO) { install?.wallet?.view() }
-                current.value = Screen(install, view, null)
+                val prefs = withContext(Dispatchers.IO) { install?.wallet?.readPreferences() }
+                current.value = Screen(
+                    installation = install,
+                    view = view,
+                    busy = null,
+                    isInitializing = false,
+                    reduceMotion = prefs?.reduceMotion ?: false,
+                    haptics = prefs?.haptics ?: true,
+                    hideBalance = prefs?.hideBalance ?: false,
+                    deadlineAlerts = prefs?.deadlineAlerts ?: true
+                )
                 if (view != null && (view.ids.isNotEmpty() || view.pending != null)) SyncWorker.enqueue(app)
             } catch (e: Exception) {
                 fault("Opening", e)
@@ -51,7 +75,8 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
     private fun fault(label: String, e: Exception) {
         if (e is CancellationException) throw e
         Inspector.error(label, e)
-        current.update { it.copy(busy = null, notice = e.display(), error = true) }
+        val msg = e.display()
+        current.update { it.copy(busy = null, isInitializing = false, notice = msg, error = true, lastError = msg) }
     }
 
     private suspend fun reload(wallet: Wallet) {
@@ -61,12 +86,12 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
 
     private fun run(label: String, task: () -> String) {
         if (current.value.busy != null) return
-        current.update { it.copy(busy = label, notice = "", error = false) }
+        current.update { it.copy(busy = label, notice = "", error = false, lastError = null) }
         viewModelScope.launch {
             try {
                 val note = withContext(Dispatchers.IO) { task() }
                 current.value.installation?.wallet?.let { reload(it) }
-                current.update { it.copy(busy = null, notice = note) }
+                current.update { it.copy(busy = null, isInitializing = false, notice = note, lastError = null) }
             } catch (e: Exception) {
                 fault(label, e)
                 try { current.value.installation?.wallet?.let { reload(it) } }
@@ -79,6 +104,8 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
 
     fun create(address: String, local: Boolean) = run("Creating keys") {
         val installation = Installation.create(app, address.trim(), local)
+        val cur = current.value
+        installation.wallet.setPreferences(cur.reduceMotion, cur.haptics, cur.hideBalance, cur.deadlineAlerts)
         current.update { it.copy(installation = installation) }
         "Local account created. Send the registration file to your sponsor."
     }
@@ -88,10 +115,39 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
         "Network and fee match"
     }
 
+    fun send(to: String, amount: Long) = run("Signing L1 transfer") {
+        val done = wallet().send(to, amount)
+        if (done) "Check Activity for the transfer outcome" else "Awaiting inclusion · check Activity"
+    }
+
+    fun cancelTransfer(held: HeldTransfer) = run("Signing cancellation") {
+        val done = wallet().cancel(held)
+        if (done) "Check Activity for the cancellation outcome" else "Cancellation awaiting inclusion"
+    }
+
     fun sync() = run("Syncing") {
-        if (wallet().sync()) {
+        val w = wallet()
+        val again = w.sync()
+        val invite = current.value.pendingInvite
+        if (invite != null) {
+            try {
+                val snap = w.importPlan(invite.planId, invite.planHex.unhex())
+                current.update { it.copy(pendingInvite = null, pendingInviteStatus = null) }
+                return@run "Plan checked at block ${snap.height}"
+            } catch (e: IllegalStateException) {
+                if (e.message == "Plan missing from finalized state") {
+                    current.update { it.copy(pendingInviteStatus = "Awaiting plan inclusion on L1 · retry sync") }
+                } else {
+                    throw e
+                }
+            }
+        }
+        val v = w.view()
+        if (again) {
             SyncWorker.enqueue(app)
             "Submission accepted. Waiting for block inclusion."
+        } else if (v.tooLateToSubmit || w.lastSyncHitCutoff) {
+            "Too late to submit · check already-included paths and final snapshot at H"
         } else "Ledger sync complete"
     }
 
@@ -100,6 +156,55 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
     fun load(id: String) = run("Checking plan") {
         val snap = wallet().importPlan(id.trim())
         "Plan checked at block ${snap.height}"
+    }
+
+    fun importPlanInvite(invite: QrPayload.PlanInvite) {
+        if (current.value.busy != null) return
+        current.update { it.copy(busy = "Checking plan invite", notice = "", error = false) }
+        viewModelScope.launch {
+            try {
+                val w = wallet()
+                require(invite.chain == w.identity.chain) { "Wrong network" }
+                QrCodec.validateInviteForWallet(invite, w.identity.policy.account.hex())
+                current.update { it.copy(pendingInvite = invite, pendingInviteStatus = null) }
+                val snap = withContext(Dispatchers.IO) {
+                    w.importPlan(invite.planId, invite.planHex.unhex())
+                }
+                reload(w)
+                current.update {
+                    it.copy(
+                        busy = null,
+                        pendingInvite = null,
+                        pendingInviteStatus = null,
+                        notice = "Plan checked at block ${snap.height}",
+                        error = false
+                    )
+                }
+            } catch (e: IllegalStateException) {
+                if (e.message == "Plan missing from finalized state") {
+                    val status = "Awaiting plan inclusion on L1 · retry sync"
+                    current.update {
+                        it.copy(
+                            busy = null,
+                            pendingInvite = invite,
+                            pendingInviteStatus = status,
+                            notice = status,
+                            error = false
+                        )
+                    }
+                } else {
+                    current.update { it.copy(pendingInvite = null, pendingInviteStatus = null) }
+                    fault("Checking plan invite", e)
+                }
+            } catch (e: Exception) {
+                current.update { it.copy(pendingInvite = null, pendingInviteStatus = null) }
+                fault("Checking plan invite", e)
+            }
+        }
+    }
+
+    fun clearPendingInvite() {
+        current.update { it.copy(pendingInvite = null, pendingInviteStatus = null) }
     }
 
     fun open(draft: Draft) = run("Signing and opening plan") {
@@ -122,6 +227,84 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
             it.write(content.toByteArray(Charsets.UTF_8))
         }
         if (log) "Log exported" else "Public registration file saved"
+    }
+
+    fun prepareRouteCfrBytes(id: String): ByteArray = wallet().prepareRouteCfr(id)
+
+    fun exportRouteCfr(id: String, uri: Uri) = run("Exporting .cfr route") {
+        val bytes = wallet().prepareRouteCfr(id)
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use {
+            it.write(bytes)
+        }
+        Inspector.log("CFR1", "Exported ${bytes.size} B route for ${id.take(12)}")
+        "Route .cfr exported · ${bytes.size} B"
+    }
+
+    fun createOrder(
+        orderId: String,
+        planId: String,
+        amount: Long,
+        minHeight: Long,
+        pin: String? = null
+    ) = run("Creating order") {
+        val order = wallet().createOrder(orderId, planId, amount, minHeight, pin)
+        current.update { it.copy(selectedOrderId = order.orderId) }
+        "Order ${order.orderId} ready for payment"
+    }
+
+    fun selectOrder(orderId: String?) {
+        current.update { it.copy(selectedOrderId = orderId) }
+    }
+
+    fun verifyOrderProof(orderId: String, uri: Uri) = run("Verifying order proof") {
+        val raw = requireNotNull(app.contentResolver.openInputStream(uri)).use(Witness::read)
+        processOrderProof(orderId, raw)
+    }
+
+    fun verifyOrderProofBytes(orderId: String, raw: ByteArray) = run("Verifying order proof") {
+        processOrderProof(orderId, raw)
+    }
+
+    private fun processOrderProof(orderId: String, raw: ByteArray): String {
+        val result = wallet().acceptOrderProof(orderId, raw)
+        current.update { it.copy(lastOrderResult = result) }
+        return when (result) {
+            is OrderImportResult.Accepted -> "Payout verified · credit ${result.order.creditId?.take(12)}"
+            is OrderImportResult.Duplicate -> "Already verified · credit ${result.order.creditId?.take(12)}"
+        }
+    }
+
+    fun markOrderFulfilled(orderId: String) = run("Updating order") {
+        val order = wallet().markOrderFulfilled(orderId)
+        "Order ${order.orderId} marked fulfilled"
+    }
+
+    fun setPreferences(reduceMotion: Boolean, haptics: Boolean, hideBalance: Boolean) {
+        setPreferences(reduceMotion, haptics, hideBalance, current.value.deadlineAlerts)
+    }
+
+    fun setPreferences(
+        reduceMotion: Boolean,
+        haptics: Boolean,
+        hideBalance: Boolean,
+        deadlineAlerts: Boolean
+    ) {
+        current.update {
+            it.copy(
+                reduceMotion = reduceMotion,
+                haptics = haptics,
+                hideBalance = hideBalance,
+                deadlineAlerts = deadlineAlerts
+            )
+        }
+        val w = current.value.installation?.wallet ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                w.setPreferences(reduceMotion, haptics, hideBalance, deadlineAlerts)
+            } catch (e: Exception) {
+                Inspector.error("Saving preferences", e)
+            }
+        }
     }
 
     fun setCommittee(pin: String) = run("Saving fingerprint") {
@@ -177,7 +360,7 @@ internal class WalletModel(private val app: Application) : AndroidViewModel(app)
         "Receipt saved · ${file.bytes.size} B"
     }
 
-    fun dismiss() { current.update { it.copy(notice = "", error = false) } }
+    fun dismiss() { current.update { it.copy(notice = "", error = false, lastError = null) } }
     override fun onCleared() { radio.close() }
 }
 

@@ -49,8 +49,11 @@ internal class Radio(val app: Context, val requestLargerMtu: Boolean = true) {
                 check(adapter.isEnabled) { "Turn on Bluetooth" }
                 val view = wallet.view()
                 val snap = requireNotNull(view.snapshot) { "Load a plan" }
-                require(view.selected == id && snap.ready && view.height < snap.plan.deadline - 1) {
+                require(view.selected == id && snap.ready) {
                     "Plan inactive or missing participant keys"
+                }
+                require(canInclude(view.height, snap.plan.deadline)) {
+                    "Too late to submit · inclusion requires a block before ${snap.plan.deadline}"
                 }
                 val me = snap.plan.index(wallet.identity.policy.account)
                 val to = target ?: me

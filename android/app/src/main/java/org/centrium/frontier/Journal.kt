@@ -19,6 +19,7 @@ internal class Journal(
         // App and WorkManager share a single process. No network calls under this lock.
         private val writer = Any()
         private val idPattern = Regex("[0-9a-f]{64}")
+        private val archivePattern = Regex("retired-(plan|order)-[0-9a-f]{64}")
     }
 
     init { check(dir.isDirectory || dir.mkdirs()) { "Storage unavailable" } }
@@ -40,7 +41,8 @@ internal class Journal(
     }
 
     private fun file(name: String): File {
-        require(name == "identity" || name == "settings" || idPattern.matches(name))
+        require(name == "identity" || name == "settings" || name == "orders" || name == "activity" ||
+            idPattern.matches(name) || archivePattern.matches(name))
         return File(dir, "$name.cfj")
     }
 

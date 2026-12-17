@@ -7,6 +7,15 @@ internal const val UNIT = 1_000_000_000L
 internal const val MAX_RESERVE = 1000 * UNIT
 internal fun bit(i: Int) = 1 shl i
 internal fun bits(mask: Int) = (0 until 12).filter { mask and bit(it) != 0 }
+internal fun canInclude(height: Long, deadline: Long): Boolean = height >= 0L && deadline > 1L && height < deadline - 1L
+
+internal fun creditId(pin: ByteArray, planId: ByteArray, recipient: ByteArray): String {
+    require(pin.size == 32 && planId.size == 32 && recipient.size == 32) { "Invalid credit ID input" }
+    return ("CRX-FRONTIER-CREDIT-1".ascii() + pin + planId + recipient).sha256().hex()
+}
+
+internal fun creditId(pinHex: String, planIdHex: String, recipientHex: String): String =
+    creditId(pinHex.unhex(32), planIdHex.unhex(32), recipientHex.unhex(32))
 internal data class Liability(val inside: Int, val recipients: Int, val total: Long)
 internal class Vertex(val account: ByteArray, val weight: Long, val outgoing: Int)
 

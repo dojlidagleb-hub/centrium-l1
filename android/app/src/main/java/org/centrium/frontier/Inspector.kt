@@ -18,9 +18,20 @@ internal object Inspector {
     val events = history.asStateFlow()
     private var sequence = 0L
 
+    private val longHex = Regex("[0-9a-fA-F]{32,}")
+
+    internal fun sanitize(text: String, maxLen: Int = 200): String {
+        val cleaned = buildString(text.length.coerceAtMost(maxLen)) {
+            for (ch in text) {
+                append(if (ch.isISOControl()) ' ' else ch)
+            }
+        }.replace(longHex, "<redacted>").trim()
+        return if (cleaned.length <= maxLen) cleaned else cleaned.take(maxLen)
+    }
+
     @Synchronized fun log(stage: String, detail: String) {
         val elapsed = (System.nanoTime() - start) / 1_000_000L
-        val e = Event(++sequence, Instant.now().toString(), elapsed, stage, detail)
+        val e = Event(++sequence, Instant.now().toString(), elapsed, sanitize(stage, 24), sanitize(detail, 240))
         history.value = (history.value + e).takeLast(512)
     }
 
@@ -47,8 +58,9 @@ internal fun Throwable.display(): String = when (this) {
     is ConnectException, is UnknownHostException, is SocketTimeoutException -> "Check the RPC address and network connection"
     is SecurityException -> "Check Bluetooth and file permissions"
     is NumberFormatException -> "Check the number and decimal point"
-    is IllegalArgumentException, is IllegalStateException -> message?.takeIf { stackTrace.firstOrNull()?.className?.startsWith("org.centrium.frontier.") == true && it.none(Char::isISOControl) }
-        ?.take(160) ?: "Check the supplied details"
+    is IllegalArgumentException, is IllegalStateException -> message?.takeIf {
+        stackTrace.firstOrNull()?.className?.startsWith("org.centrium.frontier.") == true && it.none(Char::isISOControl)
+    }?.let { Inspector.sanitize(it, 160) } ?: "Check the supplied details"
     else -> "Could not finish · ${javaClass.simpleName}"
 }
 

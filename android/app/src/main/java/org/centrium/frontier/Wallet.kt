@@ -57,9 +57,27 @@ internal class Identity private constructor(
 }
 
 internal data class WalletView(
-    val endpoint: String, val funds: Funds?, val height: Long, val selected: String,
-    val ids: List<String>, val snapshot: Snapshot?, val received: Boolean,
-    val sentTo: Int?, val receipt: Boolean, val pending: String?, val lastSeen: Long?, val pin: String?
+    val endpoint: String,
+    val funds: Funds?,
+    val height: Long,
+    val selected: String,
+    val ids: List<String>,
+    val snapshot: Snapshot?,
+    val received: Boolean,
+    val sentTo: Int?,
+    val receipt: Boolean,
+    val pending: String?,
+    val lastSeen: Long?,
+    val pin: String?,
+    val corruptedPlans: List<String> = emptyList(),
+    val storageError: String? = null,
+    val orders: List<OrderRecord> = emptyList(),
+    val activities: List<ActivityItem> = emptyList(),
+    val tooLateToSubmit: Boolean = false,
+    val canExportCfr: Boolean = false,
+    val lastSyncedAt: Long? = null,
+    val online: List<OnlineRecord> = emptyList(),
+    val held: List<HeldTransfer> = emptyList()
 )
 
 /** Shared by the UI and WorkManager. A single persistent outbox serializes account nonces. */
@@ -74,6 +92,12 @@ internal class Wallet(
     private val chain = identity.chain
     private val policy = identity.policy
     val slots = Slots(disk, device, policy.account, chain, log)
+    private val orderRegister = OrderRegister(disk)
+    private val activityStore = ActivityStore(disk)
+
+    @Volatile
+    var lastSyncHitCutoff: Boolean = false
+        private set
 
     private fun settings() = disk.read("settings") ?: JSONObject()
     private fun pin(): String? = requireNotNull(disk.read("identity")).optString("committeePin").ifEmpty { null }
@@ -90,30 +114,141 @@ internal class Wallet(
     fun fetchProof(id: String, trusted: String): Pair<ByteArray, Witness> = synchronized(network) {
         val saved = pin()
         require(saved == null || saved == trusted) { "Different committee" }
-        val raw = requireNotNull(rpc().proof(id)) { "No proof available for this plan" }
+        val raw = rpc().proof(id) ?: throw IllegalStateException("Proof unavailable for this plan")
         val w = Witness.verify(raw, trusted, id, chain)
         val old = requireNotNull(disk.read(id)).snapshot(id, chain)
         w.snapshot.follows(old)
+        runCatching { activityStore.recordVerifiedProof(id, w.snapshot.height, w.snapshot.paid) }
         raw to w
     }
+
     private fun pending() = settings().optJSONObject("pending")
 
     fun view(): WalletView {
-        val s = settings()
-        val id = s.optString("selected")
-        val rec = if (id.isEmpty()) null else disk.read(id)
-        val funds = s.optJSONObject("account")?.let {
-            Funds(it.getLong("available"), it.getLong("locked"), it.getLong("nonce"),
-                it.getBoolean("frozen"), it.getLong("height"))
+        val errors = mutableListOf<String>()
+        val s = try {
+            settings()
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+            errors.add("settings")
+            Inspector.error("Settings journal", e)
+            JSONObject()
         }
-        val snapshot = rec?.snapshot(id, chain)
-        val height = maxOf(s.optLong("tip", 0), funds?.height ?: 0L, snapshot?.height ?: 0L)
+        val corruptedPlans = mutableListOf<String>()
+        val healthyPlans = mutableListOf<Triple<String, JSONObject, Snapshot>>()
+        for (planId in disk.ids()) {
+            try {
+                val rec = disk.read(planId) ?: continue
+                val snap = rec.snapshot(planId, chain)
+                snap.plan.index(policy.account)
+                healthyPlans.add(Triple(planId, rec, snap))
+            } catch (e: Exception) {
+                if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+                corruptedPlans.add(planId)
+                log("ERROR", "Corrupt plan ${planId.take(12)} · ${e.javaClass.simpleName}")
+            }
+        }
+        val rawSelected = s.optString("selected")
+        val selectedEntry = healthyPlans.firstOrNull { it.first == rawSelected }
+        val id = selectedEntry?.first ?: ""
+        val rec = selectedEntry?.second
+        val snapshot = selectedEntry?.third
+        val funds = try {
+            s.optJSONObject("account")?.let {
+                Funds(
+                    it.getLong("available"), it.getLong("locked"), it.getLong("nonce"),
+                    it.getBoolean("frozen"), it.getLong("height")
+                )
+            }
+        } catch (e: Exception) {
+            errors.add("account")
+            Inspector.error("Account cache", e)
+            null
+        }
+        val maxPlanHeight = healthyPlans.maxOfOrNull { it.third.height } ?: 0L
+        val height = maxOf(s.optLong("tip", 0), funds?.height ?: 0L, snapshot?.height ?: 0L, maxPlanHeight)
+        val currentPin = try {
+            pin()
+        } catch (e: Exception) {
+            errors.add("identity")
+            Inspector.error("Identity journal", e)
+            null
+        }
+        val orders = try {
+            orderRegister.list()
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+            errors.add("orders")
+            Inspector.error("Orders journal", e)
+            emptyList()
+        }
+        val metaMap = try {
+            activityStore.readMetaMap()
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+            errors.add("activity")
+            Inspector.error("Activity journal", e)
+            emptyMap()
+        }
+        val pendingPlan = try {
+            s.optJSONObject("pending")?.optString("plan")?.ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
+        val activities = try {
+            activityStore.project(
+                plans = healthyPlans.map { it.first to it.second },
+                pendingPlanId = pendingPlan,
+                orders = orders,
+                account = policy.account,
+                chain = chain,
+                pin = currentPin,
+                fee = identity.fee,
+                metaMap = metaMap
+            )
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+            errors.add("activity")
+            Inspector.error("Activity projection", e)
+            emptyList()
+        }
+        val storageError = when {
+            corruptedPlans.isNotEmpty() && errors.isNotEmpty() ->
+                "Storage error · ${corruptedPlans.size} corrupted plan file(s) and ${errors.joinToString()} journal"
+            corruptedPlans.isNotEmpty() ->
+                "Storage error · ${corruptedPlans.size} corrupted plan file(s) preserved"
+            errors.isNotEmpty() ->
+                "Storage error · ${errors.joinToString()} journal unreadable"
+            else -> null
+        }
+        val me = snapshot?.plan?.let { runCatching { it.index(policy.account) }.getOrNull() }
+        val tooLateToSubmit = snapshot != null && !snapshot.closed && !canInclude(height, snapshot.plan.deadline)
+        val canExportCfr = snapshot != null && !snapshot.closed && snapshot.ready &&
+            rec?.optionalBytes("path") != null && me != null && (snapshot.plan.sinks and bit(me) != 0)
+        val lastSyncedAt = s.optLong("lastSyncedAt").takeIf { it > 0L }
+
         return WalletView(
-            s.optString("endpoint", identity.endpoint), funds, height, id, disk.ids(),
-            snapshot, rec?.has("in") == true,
-            if (rec?.has("out") == true) rec.getInt("to") else null,
-            rec?.has("receipt") == true, s.optJSONObject("pending")?.getString("kind"),
-            rec?.optLong("observed"), pin()
+            endpoint = s.optString("endpoint", identity.endpoint),
+            funds = funds,
+            height = height,
+            selected = id,
+            ids = healthyPlans.map { it.first },
+            snapshot = snapshot,
+            received = rec?.has("in") == true,
+            sentTo = if (rec?.has("out") == true) rec.getInt("to") else null,
+            receipt = rec?.has("receipt") == true,
+            pending = s.optJSONObject("pending")?.optString("kind")?.ifBlank { null },
+            lastSeen = rec?.optLong("observed")?.takeIf { it > 0L },
+            pin = currentPin,
+            corruptedPlans = corruptedPlans,
+            storageError = storageError,
+            orders = orders,
+            activities = activities,
+            tooLateToSubmit = tooLateToSubmit,
+            canExportCfr = canExportCfr,
+            lastSyncedAt = lastSyncedAt,
+            online = onlineRecords(s),
+            held = heldTransfers(s)
         )
     }
 
@@ -134,8 +269,9 @@ internal class Wallet(
         require(tip.chain == chain) { "Wrong network" }
         require(tip.fee == identity.fee) { "Base fee changed" }
         disk.update("settings") { s ->
-            require(tip.height >= s.optLong("tip", 0)) { "RPC is behind the saved height" }
-            s.put("tip", tip.height)
+            val saved = s.optLong("tip", 0)
+            require(tip.height >= saved) { "RPC behind saved height · saved $saved, node ${tip.height}" }
+            s.put("tip", tip.height).put("lastSyncedAt", System.currentTimeMillis())
         }
         return tip
     }
@@ -144,12 +280,15 @@ internal class Wallet(
         val funds = client.funds(policy)
         disk.update("settings") { s ->
             val old = s.optJSONObject("account")
+            val saved = s.optLong("tip", 0)
             if (funds == null) {
                 require(old == null) { "RPC cannot find the registered account" }
             } else {
-                if (old != null) require(funds.height >= old.getLong("height") && funds.nonce >= old.getLong("nonce"))
-                require(funds.height >= s.optLong("tip", 0)) { "Balance from an earlier block" }
-                s.put("tip", funds.height)
+                if (old != null) require(funds.height >= old.getLong("height") && funds.nonce >= old.getLong("nonce")) {
+                    "RPC behind saved height · account nonce or height regressed"
+                }
+                require(funds.height >= saved) { "RPC behind saved height · balance at ${funds.height}, saved $saved" }
+                s.put("tip", funds.height).put("lastSyncedAt", System.currentTimeMillis())
                 s.put("account", JSONObject().put("available", funds.available).put("locked", funds.locked)
                     .put("nonce", funds.nonce).put("frozen", funds.frozen).put("height", funds.height))
             }
@@ -165,35 +304,40 @@ internal class Wallet(
 
     private fun remember(snap: Snapshot) {
         val h = settings().optLong("tip", 0)
-        require(snap.height >= h) { "Plan snapshot from an earlier block" }
+        require(snap.height >= h) { "RPC behind saved height · snapshot at ${snap.height}, saved $h" }
         slots.cache(snap)
         if (snap.height > h) disk.update("settings") { it.put("tip", snap.height) }
     }
 
-    private fun cache(client: Rpc, id: String): Snapshot {
-        val snap = requireNotNull(client.plan(id, chain)) { "Plan missing from finalized state" }
+    private fun cache(client: Rpc, id: String, expectedPlanBytes: ByteArray? = null): Snapshot {
+        val snap = client.plan(id, chain) ?: throw IllegalStateException("Plan missing from finalized state")
+        if (expectedPlanBytes != null) {
+            require(snap.plan.encode().contentEquals(expectedPlanBytes)) { "Tampered plan payload" }
+        }
         remember(snap)
         return snap
     }
 
-    fun importPlan(raw: String): Snapshot = synchronized(network) {
+    fun importPlan(raw: String, expectedPlanBytes: ByteArray? = null): Snapshot = synchronized(network) {
         val id = raw.unhex(32).hex()
         val client = rpc()
         tip(client)
-        val snap = cache(client, id)
+        val snap = cache(client, id, expectedPlanBytes)
         select(id)
         snap
     }
 
     private fun signAndSend(client: Rpc, tip: Tip, plan: Plan, nonce: Long, fee: Long, op: ByteArray): Boolean {
         require(pending() == null) { "Sync the previous transaction first" }
-        require(plan.deadline - tip.height >= 2) { "Too late to include before closing" }
+        require(canInclude(tip.height, plan.deadline)) {
+            "Too late to submit · path cannot arrive before block ${plan.deadline}"
+        }
         val kind = String(op, 0, 4, Charsets.US_ASCII)
         val signed = timed(log, "SIGN", "$kind · Ed25519 and ML-DSA-65") {
             identity.hot.transaction(chain, nonce, fee, op)
         }
         val entry = JSONObject().put("plan", plan.id.hex()).put("expires", plan.deadline).put("nonce", nonce)
-            .put("kind", kind).put("op", op.hex()).put("signed", signed.hex())
+            .put("kind", kind).put("fee", fee).put("op", op.hex()).put("signed", signed.hex())
         disk.update("settings") { it.put("pending", entry) }
         wake()
         return deliver(client, entry, fresh = true)
@@ -206,6 +350,7 @@ internal class Wallet(
         val id = entry.getString("plan")
         val kind = entry.getString("kind")
         val nonce = entry.getLong("nonce")
+        val fee = entry.optLong("fee", identity.fee)
         fun observed(): Boolean {
             val snap = client.plan(id, chain) ?: return false
             remember(snap)
@@ -226,16 +371,23 @@ internal class Wallet(
         if (!fresh) {
             if (observed()) return true
             val h = tip(client).height
+            val expires = entry.getLong("expires")
             val f = updateFunds(client)
-            if (h >= entry.getLong("expires") || (f != null && f.nonce > nonce)) {
+            if (!canInclude(h, expires) || (f != null && f.nonce > nonce)) {
                 if (observed()) return true
                 clear()
-                log("L1", "Deadline passed or nonce taken · checking current paths")
+                if (!canInclude(h, expires)) {
+                    lastSyncHitCutoff = true
+                    log("L1", "Too late to submit · path cannot arrive before block $expires")
+                } else {
+                    log("L1", "Deadline passed or nonce taken · checking current paths")
+                }
                 return true
             }
         }
         try {
-            client.submit(entry.bin("signed"))
+            val txHash = client.submit(entry.bin("signed"))
+            runCatching { activityStore.recordSubmission(id, kind, txHash, fee) }
         } catch (e: RpcFailure) {
             if (observed()) return true
             if (e.code == -32000) {
@@ -273,18 +425,117 @@ internal class Wallet(
         val plan = snap.plan
         val me = plan.index(policy.account)
         require(!snap.closed && snap.book.rows[me] == null) { "Closed or already bound" }
+        require(canInclude(maxOf(tip.height, snap.height), plan.deadline)) {
+            "Too late to submit · inclusion requires a block before ${plan.deadline}"
+        }
         val f = spendable(client, tip.fee)
         val op = timed(log, "BIND", "Commitments #$me and P-256 proof") { Binding.create(plan, me, device) }
         signAndSend(client, tip, plan, f.nonce, tip.fee, op)
         updateFunds(client)
     }
 
+    fun send(to: String, amount: Long) = synchronized(network) {
+        require(pending() == null) { "Sync the previous transaction first" }
+        val recipient = to.unhex(32)
+        require(amount > 0 && !recipient.contentEquals(policy.account)) { "Check amount and recipient" }
+        val client = rpc()
+        val fee = tip(client).fee
+        val account = spendable(client, Math.addExact(amount, fee))
+        client.requireRecipient(recipient.hex(), account.height)
+        val signed = identity.hot.transfer(chain, account.nonce, fee, recipient, amount)
+        submitCore(client, account, signed, recipient.hex(), amount, null)
+    }
+
+    fun cancel(held: HeldTransfer) = synchronized(network) {
+        require(pending() == null) { "Sync the previous transaction first" }
+        val client = rpc()
+        val fee = tip(client).fee
+        val account = requireNotNull(updateFunds(client)) { "Register your account first" }
+        require(held in client.outgoing(policy.account.hex(), account.height)) { "Transfer no longer pending" }
+        require(canInclude(tip(client).height, held.release)) { "Too late to cancel" }
+        require(Math.addExact(account.available, held.amount) >= fee) { "Insufficient fee" }
+        val signed = identity.hot.cancelPending(chain, account.nonce, fee, held.id.unhex(32))
+        submitCore(client, account, signed, held.to, held.amount, held)
+    }
+
+    private fun submitCore(client: Rpc, account: Funds, signed: ByteArray, to: String, amount: Long, held: HeldTransfer?): Boolean {
+        // Check node support before committing the operation to automatic delivery.
+        val hash = signed.transactionHash()
+        require(client.txHeight(hash) == null) { "Transaction already included" }
+        val op = OnlineRecord(hash, to, amount, identity.fee, System.currentTimeMillis(), held?.id)
+        val entry = JSONObject().put("kind", op.kind).put("nonce", account.nonce)
+            .put("signed", signed.hex()).put("online", op.json())
+        if (held != null) entry.put("expires", held.release)
+        disk.update("settings") { it.put("pending", entry) }
+        wake()
+        val done = deliverCore(client, entry, account, true)
+        if (done) {
+            try {
+                refreshOnline(client)
+            } catch (e: Exception) {
+                if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+                // The submission outcome is already durable. Do not suggest a second send.
+                log("ERROR", "Refresh after inclusion · ${e.javaClass.simpleName}")
+                wake()
+            }
+        }
+        return done
+    }
+
+    private fun deliverCore(client: Rpc, entry: JSONObject, funds: Funds, fresh: Boolean): Boolean {
+        val signed = entry.bin("signed")
+        val op = OnlineRecord.read(entry.getJSONObject("online"))
+        require(signed.transactionHash() == op.hash)
+        val nonce = entry.getLong("nonce")
+        fun finish(height: Long?, reason: String): Boolean {
+            disk.update("settings") { s ->
+                require(s.getJSONObject("pending").getLong("nonce") == nonce)
+                recordOnline(s, op.copy(height = height, status = reason))
+                s.remove("pending")
+            }
+            return true
+        }
+        fun observed(): Boolean {
+            val height = client.txHeight(op.hash) ?: return false
+            return finish(height, "Included")
+        }
+        if (!fresh) {
+            if (observed()) return true
+            if (funds.nonce > nonce) {
+                // The state can commit slightly before the block index.
+                if (client.tip().height < funds.height) return false
+                return observed() || finish(null, "Nonce used · outcome unknown")
+            }
+            require(funds.nonce == nonce) { "RPC behind saved nonce" }
+        }
+        if (op.cancelId != null && !canInclude(client.tip().height, entry.getLong("expires"))) {
+            return observed() || finish(null, "Cancellation window closed · check status")
+        }
+        try {
+            client.submit(signed, if (op.cancelId == null) 1 else 0)
+        } catch (e: RpcFailure) {
+            if (observed()) return true
+            if (fresh && e.code == -32000) finish(null, "Rejected by node")
+            throw e
+        }
+        repeat(12) {
+            Thread.sleep(350)
+            if (observed()) return true
+        }
+        return false
+    }
+
     /** Returns true while a proof or signed outbox entry still needs submission. */
     fun sync(): Boolean = synchronized(network) {
+        lastSyncHitCutoff = false
         val client = rpc()
         tip(client)
-        updateFunds(client)
-        pending()?.let { if (!deliver(client, it, fresh = false)) return@synchronized true }
+        val funds = updateFunds(client)
+        pending()?.let {
+            val done = if (it.has("online")) deliverCore(client, it, requireNotNull(funds), false)
+                else deliver(client, it, fresh = false)
+            if (!done) return@synchronized true
+        }
         // A bad or unavailable plan must not prevent another recipient from getting paid.
         // Never skip an ambiguous signed outbox entry or reuse its nonce.
         var problem: Exception? = null
@@ -301,26 +552,142 @@ internal class Wallet(
             inspect {
                 val rec = requireNotNull(disk.read(id))
                 val snap = rec.snapshot(id, chain)
-                if (snap.closed) null else Candidate(id, slots.due(rec, snap) != null, snap.plan.deadline)
+                if (snap.closed) null else {
+                    val hasUnincludedPath = slots.due(rec, snap) != null || run {
+                        val bytes = rec.optionalBytes("relay") ?: rec.optionalBytes("path")
+                        bytes != null && runCatching {
+                            val r = Route.decode(bytes)
+                            snap.ready && !r.included(snap.edges)
+                        }.getOrDefault(false)
+                    }
+                    Candidate(id, hasUnincludedPath, snap.plan.deadline)
+                }
             }
         }.sortedWith(compareByDescending<Candidate> { it.due }.thenBy { it.deadline })
         for (item in queue) {
-            val (snap, due) = inspect {
+            val fetched = inspect {
                 val snap = cache(client, item.id)
-                snap to slots.due(requireNotNull(disk.read(item.id)), snap)
+                val rec = requireNotNull(disk.read(item.id))
+                Triple(snap, rec, slots.due(rec, snap))
             } ?: continue
+            val (snap, rec, due) = fetched
+            val tipHeight = tip(client).height
+            val hasPendingPath = item.due || (!snap.closed && run {
+                val bytes = rec.optionalBytes("relay") ?: rec.optionalBytes("path")
+                bytes != null && runCatching {
+                    val r = Route.decode(bytes)
+                    snap.ready && !r.included(snap.edges)
+                }.getOrDefault(false)
+            })
+            if (!snap.closed && hasPendingPath && !canInclude(maxOf(tipHeight, snap.height), snap.plan.deadline)) {
+                log("L1", "Too late to submit · path cannot arrive before block ${snap.plan.deadline}")
+                lastSyncHitCutoff = true
+                continue
+            }
             if (due == null) continue
             val top = tip(client)
-            if (top.height + 1 >= snap.plan.deadline) {
-                log("L1", "Path cannot arrive before block ${snap.plan.deadline}")
+            if (!canInclude(maxOf(top.height, snap.height), snap.plan.deadline)) {
+                log("L1", "Too late to submit · path cannot arrive before block ${snap.plan.deadline}")
+                lastSyncHitCutoff = true
                 continue
             }
             val f = spendable(client, top.fee)
             log("RELAY", "${due.hops} hops · fee ${top.fee} base units")
             if (!signAndSend(client, top, snap.plan, f.nonce, top.fee, due.encode())) return@synchronized true
         }
-        updateFunds(client)
+        refreshOnline(client)
         problem?.let { throw it }
         pending() != null
+    }
+
+    private fun refreshOnline(client: Rpc) {
+        val account = updateFunds(client) ?: return
+        val held = if (account.locked == 0L) emptyList() else client.outgoing(policy.account.hex(), account.height)
+        disk.update("settings") { it.put("held", org.json.JSONArray(held.map { x -> x.json() })) }
+    }
+
+    fun prepareRouteCfr(id: String): ByteArray {
+        val normId = id.unhex(32).hex()
+        val rec = requireNotNull(disk.read(normId)) { "Plan not found" }
+        val snap = rec.snapshot(normId, chain)
+        require(!snap.closed && snap.ready) { "Route export requires an open, ready plan" }
+        val me = snap.plan.index(policy.account)
+        require(snap.plan.sinks and bit(me) != 0) { "Only a final recipient can export a .cfr route" }
+        val pathBytes = requireNotNull(rec.optionalBytes("path")) { "No received payment path to export" }
+        val route = Route.decode(pathBytes).also { it.verify(snap.book) }
+        require(route.target == me) { "Route target mismatch" }
+        return route.encode()
+    }
+
+    fun createOrder(
+        orderId: String,
+        planId: String,
+        amount: Long,
+        minHeight: Long,
+        pin: String? = null
+    ): OrderRecord {
+        val effectivePin = pin?.trim()?.takeIf { it.isNotEmpty() } ?: pin()
+            ?: throw IllegalArgumentException("Enter the 64-hex committee pin")
+        return orderRegister.createOrder(
+            orderId = orderId,
+            chain = chain,
+            planId = planId,
+            recipient = policy.account.hex(),
+            expectedAmount = amount,
+            minHeight = minHeight,
+            pin = effectivePin
+        )
+    }
+
+    fun acceptOrderProof(orderId: String, rawCfw: ByteArray): OrderImportResult {
+        val res = orderRegister.acceptProof(orderId, rawCfw)
+        val o = res.order
+        val tag = if (res is OrderImportResult.Accepted) "accepted" else "duplicate"
+        log("CFW1", "Order ${o.orderId.take(24)} · height=${o.verifiedHeight ?: 0} · $tag")
+        o.verifiedHeight?.let { h ->
+            runCatching {
+                val rec = disk.read(o.planId)
+                val slot = rec?.snapshot(o.planId, chain)?.plan?.index(policy.account)
+                if (slot != null) activityStore.recordVerifiedProof(o.planId, h, bit(slot))
+            }
+        }
+        return res
+    }
+
+    fun markOrderFulfilled(orderId: String): OrderRecord = orderRegister.markFulfilled(orderId)
+
+    internal data class WalletPreferences(
+        val reduceMotion: Boolean = false,
+        val haptics: Boolean = true,
+        val hideBalance: Boolean = false,
+        val deadlineAlerts: Boolean = true
+    )
+
+    fun readPreferences(): WalletPreferences {
+        val s = try { settings() } catch (_: Exception) { JSONObject() }
+        return WalletPreferences(
+            reduceMotion = s.optBoolean("reduceMotion", false),
+            haptics = s.optBoolean("haptics", true),
+            hideBalance = s.optBoolean("hideBalance", false),
+            deadlineAlerts = s.optBoolean("deadlineAlerts", true)
+        )
+    }
+
+    fun preferences(): Triple<Boolean, Boolean, Boolean> = readPreferences().let {
+        Triple(it.reduceMotion, it.haptics, it.hideBalance)
+    }
+
+    fun setPreferences(
+        reduceMotion: Boolean,
+        haptics: Boolean,
+        hideBalance: Boolean,
+        deadlineAlerts: Boolean = readPreferences().deadlineAlerts
+    ) {
+        disk.update("settings") { s ->
+            s.put("reduceMotion", reduceMotion)
+                .put("haptics", haptics)
+                .put("hideBalance", hideBalance)
+                .put("deadlineAlerts", deadlineAlerts)
+        }
     }
 }

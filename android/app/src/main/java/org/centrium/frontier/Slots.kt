@@ -61,6 +61,7 @@ internal class Slots(
             Packets.verifyInvoice(snap.book, me, previous)
             previous
         } else {
+            require(canInclude(snap.height, snap.plan.deadline)) { "Too late to submit" }
             require(!snap.occupied(me)) { "Slot already presented" }
             val ask = timed(log, "P256", "Signing CFI1") { Packets.invoice(snap.book, me, device) }
             rec.put("invoice", ask.hex())
@@ -81,6 +82,7 @@ internal class Slots(
                 log("RETRY", "Resending saved ${previous.size} B")
                 previous
             } else {
+                require(canInclude(snap.height, snap.plan.deadline)) { "Too late to submit" }
                 require(!snap.occupied(to) && snap.edges[me] == 0) { "Slot already used" }
                 val prefix = if (me == 0) null else Route.decode(
                     requireNotNull(rec.optionalBytes("path")) { "Receive a payment first" }
@@ -89,6 +91,7 @@ internal class Slots(
                 val path = timed(log, "HMAC", "Opening #$me → #$to") { Route.issue(book, prefix, to, device) }
                 val packet = timed(log, "P256", "Signing CFM1") { Packets.payment(book, request, path, device) }
                 rec.put("out", packet.hex()).put("outInvoice", request.hex()).put("to", to)
+                    .put("outAt", System.currentTimeMillis())
                 packet
             }
         }
@@ -100,12 +103,14 @@ internal class Slots(
             log("RETRY", "Duplicate CFM1 · returning original ACK")
             Accepted(rec.bin("ack"), duplicate = true)
         } else {
+            require(canInclude(snap.height, snap.plan.deadline)) { "Too late to submit" }
             require(!snap.occupied(me)) { "Slot already presented" }
             val route = timed(log, "VERIFY", "Path, challenge, commitments and P-256") {
                 Packets.verifyPayment(snap.book, me, rec.bin("invoice"), packet)
             }
             val ack = timed(log, "P256", "Signing CFA1") { device.packet(Packets.ackBody(packet)) }
             rec.put("in", packet.hex()).put("path", route.encode().hex()).put("ack", ack.hex())
+                .put("inAt", System.currentTimeMillis())
             Accepted(ack, duplicate = false)
         }
     }
@@ -117,12 +122,13 @@ internal class Slots(
             timed(log, "VERIFY", "CFA1 · P-256 and SHA-256") { Packets.verifyAck(snap.book, to, packet, ack) }
             val route = Packets.verifyPayment(snap.book, to, rec.bin("outInvoice"), packet)
             rec.put("receipt", ack.hex()).put("relay", route.encode().hex())
+                .put("ackAt", System.currentTimeMillis())
         }
     }
 
     /** A signed ACK authorizes relay of the longer path. Never publish an unacknowledged extension. */
     fun due(rec: JSONObject, snap: Snapshot): Route? {
-        if (!snap.ready) return null
+        if (!snap.ready || !canInclude(snap.height, snap.plan.deadline)) return null
         val bytes = rec.optionalBytes("relay") ?: rec.optionalBytes("path") ?: return null
         val route = Route.decode(bytes)
         route.verify(snap.book)

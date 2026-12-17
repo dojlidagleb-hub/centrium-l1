@@ -110,10 +110,32 @@ internal class Rpc(address: String, private val log: Trace, private val pin: Str
         error("Block verification unavailable")
     }
 
-    fun submit(signed: ByteArray): String {
-        val expected = ("CRX-TX".ascii() + signed).sha256().hex()
+    fun requireRecipient(to: String, minHeight: Long) {
+        val v = call("crx_getAccount", to) as? JSONObject ?: error("Recipient is not registered")
+        require(v.getString("account_id") == to && v.getLong("chain_height") >= minHeight) {
+            "Wrong recipient or stale account snapshot"
+        }
+    }
+
+    fun txHeight(hash: String): Long? {
+        val height = call("crx_getTxHeight", hash) ?: return null
+        return height.toString().toLong().also { require(it > 0) }
+    }
+
+    fun outgoing(account: String, minHeight: Long): List<HeldTransfer> {
+        val rows = call("crx_getPending", account) as JSONArray
+        return List(rows.length()) { rows.getJSONObject(it) }.filter { it.getString("from") == account }.map {
+            val height = it.getLong("current_height")
+            val held = HeldTransfer.fromJson(it)
+            require(height >= minHeight && held.release > height) { "Stale pending transfer" }
+            held
+        }
+    }
+
+    fun submit(signed: ByteArray, lane: Int = 1): String {
+        val expected = signed.transactionHash()
         val reply = call("crx_sendTx", signed.hex()) as JSONObject
-        require(reply.getInt("lane") == 1 && reply.getString("tx_hash") == expected) { "RPC transaction hash mismatch" }
+        require(reply.getInt("lane") == lane && reply.getString("tx_hash") == expected) { "RPC transaction hash mismatch" }
         log("MEMPOOL", "${signed.size} B · ${expected.take(12)} · awaiting block")
         return expected
     }

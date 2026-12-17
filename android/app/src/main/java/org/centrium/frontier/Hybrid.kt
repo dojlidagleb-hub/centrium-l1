@@ -143,4 +143,20 @@ internal class Hybrid(private val policy: Policy, private val unseal: () -> Byte
         val tx = policy.unsigned(chain, nonce, fee, op)
         return tx + u8(1) + sign(policy.prehash(chain, tx))
     }
+
+    private fun signCore(chain: Long, nonce: Long, fee: Long, body: ByteArray): ByteArray {
+        require(chain >= 0 && nonce >= 0 && fee > 0)
+        val tx = be64(chain) + policy.account + be64(nonce) + be64(fee) + body
+        return tx + u8(1) + sign(policy.prehash(chain, tx))
+    }
+
+    fun transfer(chain: Long, nonce: Long, fee: Long, to: ByteArray, amount: Long): ByteArray {
+        require(to.size == 32 && !to.contentEquals(policy.account) && amount > 0)
+        return signCore(chain, nonce, fee, u8(2) + to + be64(amount))
+    }
+
+    fun cancelPending(chain: Long, nonce: Long, fee: Long, id: ByteArray): ByteArray {
+        require(id.size == 32)
+        return signCore(chain, nonce, fee, u8(3) + id)
+    }
 }

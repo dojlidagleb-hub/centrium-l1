@@ -19,7 +19,16 @@ import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 
-internal data class Hardware(val p256: String, val mac: String, val aes: String)
+internal data class Hardware(
+    val p256: String,
+    val mac: String,
+    val aes: String,
+    val pqStorage: String = "Software-wrapped (AES-GCM)",
+    val pqSoftwareWrapped: Boolean = true
+)
+
+internal fun attestationSummary(attested: String?): String =
+    if (attested != null) "Attested · $attested" else "Unverified"
 
 /** Each algorithm may land at a different security level. Read actual KeyInfo after provisioning. */
 internal class AndroidDevice private constructor(

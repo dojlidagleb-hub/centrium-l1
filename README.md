@@ -7,7 +7,7 @@
 [![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](rust-toolchain.toml)
 [![Android 12+](https://img.shields.io/badge/Android-12%2B-31af91.svg)](docs/ANDROID.md)
 
-[**Download Android APK**](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.4.0-testnet/Centrium-Frontier-v0.4.0-testnet.apk) · [Release & SHA-256](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.4.0-testnet) · [Website](https://dojlidagleb-hub.github.io/centrium-l1/) · [Whitepaper](docs/WHITEPAPER.md) · [Test results](docs/FINAL_REPORT.md)
+[**Download Android APK**](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.5.0-testnet/Centrium-Frontier-v0.5.0-testnet.apk) · [Release & SHA-256](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.5.0-testnet) · [Website](https://dojlidagleb-hub.github.io/centrium-l1/) · [Whitepaper](docs/WHITEPAPER.md) · [Test results](docs/FINAL_REPORT.md)
 
 Centrium is an experimental Rust layer 1 with a native Android wallet. Participants agree on a small payment network and lock a reserve online. Phones can then exchange and forward claims over Bluetooth LE while disconnected. A participant reconnects to settle before a closing block. Once a payout is finalized, anyone with a trusted committee fingerprint can check its receipt offline.
 
@@ -15,7 +15,7 @@ Centrium is an experimental Rust layer 1 with a native Android wallet. Participa
 
 ## Try it in one minute
 
-1. Install [Frontier 0.4 for Android 12+](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.4.0-testnet/Centrium-Frontier-v0.4.0-testnet.apk). [Verify the package and signer](docs/ANDROID.md). The signed testnet app can coexist with the debug wallet.
+1. Install [Frontier 0.5 for Android 12+](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.5.0-testnet/Centrium-Frontier-v0.5.0-testnet.apk). [Verify the package and signer](docs/ANDROID.md). The signed testnet app can coexist with the debug wallet.
 2. Turn on airplane mode. Tap **Verify sample receipt**. No account, node or Bluetooth permission is needed for this check.
 3. Compare block **29** with **149**. The same 16 CRX reserve became payouts of 7 and 4 plus a refund of 5. Tap **Change one bit & verify** to see the altered proof fail.
 
@@ -45,6 +45,7 @@ A lost path, censorship or a missed deadline can prevent payout. Account balance
 | Goal | Start here |
 |---|---|
 | Test phones or run the local Android lab | [Installation, provisioning and field protocol](docs/ANDROID.md) |
+| Deliver an offline claim through a separate fee payer | [Rust courier and four-validator test](docs/RELAY.md) |
 | Check a receipt or race eight checkouts for one order | [CFW1 and the merchant demo](docs/RECEIPTS.md) |
 | Inspect the math and assumptions | [Whitepaper](docs/WHITEPAPER.md) · [Lean proofs](formal/README.md) |
 | Compare alternative designs | [Research](docs/STATE_OF_THE_ART.md) · [Design review](docs/DESIGN_REVIEW.md) |

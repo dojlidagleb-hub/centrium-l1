@@ -169,6 +169,81 @@ class MobileClusterTest {
                 funds.available
             }
             assertEquals(listOf(89 * UNIT - 6000, 100 * UNIT - 1000, 107 * UNIT - 2000, 104 * UNIT - 2000), balances)
+            // Mobile Transfer (lane 1), delayed payment and CancelPending (lane 0).
+            // Use distinct recipients: an existing contact bypasses the undo window.
+            command(cli, "send", "--rpc", url(0), "--wallet", faucet,
+                "--to", accounts[0].hex(), "--amount", (3000 * UNIT).toString(), "--wait")
+            val funded = balances[0] + 3000 * UNIT
+            val sender = load(0)
+            sender.send(accounts[1].hex(), UNIT)
+            fun settled(): WalletView {
+                val reopened = load(0)
+                await(30) { !reopened.sync() && reopened.view().pending == null }
+                return reopened.view()
+            }
+            val instant = settled()
+            assertNotNull(instant.online.first().height)
+            assertEquals(funded - UNIT - tip.fee, instant.funds!!.available)
+            assertEquals(balances[1] + UNIT, clients[0].funds(load(1).identity.policy)!!.available)
+            val large = 1500 * UNIT
+            sender.send(accounts[2].hex(), large)
+            val pending = settled()
+            val hold = pending.held.single()
+            assertEquals(pending.online.first().pendingId, hold.id)
+            assertEquals(large, pending.funds!!.locked)
+            assertThrows(IllegalArgumentException::class.java) { load(1).cancel(hold) }
+            load(0).cancel(hold)
+            val cancelled = settled()
+            assertTrue(cancelled.held.isEmpty())
+            assertEquals(hold.id, cancelled.online.first().cancelId)
+            assertNotNull(cancelled.online.first().height)
+            assertEquals(0L, cancelled.funds!!.locked)
+            assertEquals(funded - UNIT - 3 * tip.fee, cancelled.funds.available)
+            assertEquals(balances[2], clients[0].funds(load(2).identity.policy)!!.available)
+            assertThrows(IllegalArgumentException::class.java) { sender.cancel(hold) }
+            println("ONLINE_TRANSFER instant=${instant.online.first().height} held=${pending.online.first().height} cancelled=${cancelled.online.first().height}")
+            // This path originates on the Kotlin side. The fee payer is a Rust wallet outside the plan.
+            val buyer = load(1)
+            val shop = load(2)
+            val request = QrPayload.PaymentRequest(17L, accounts[2].hex(), UNIT, orderId = "SALE-1")
+            val parsed = QrCodec.decode(QrCodec.encode(request), 17L) as QrPayload.PaymentRequest
+            val sale = buyer.open(listOf(Vertex(accounts[1], 0, 2),
+                Vertex(parsed.account.unhex(32), parsed.amount, 0)), 120)
+            buyer.bind(sale)
+            shop.importPlan(sale)
+            shop.bind(sale)
+            val ready = buyer.importPlan(sale)
+            assertTrue(ready.ready && shop.importPlan(sale).ready)
+            val orderId = requireNotNull(parsed.orderId)
+            shop.createOrder(orderId, sale, parsed.amount, ready.height)
+            val packet = buyer.slots.prepare(sale, 1, shop.slots.request(sale))
+            buyer.slots.acknowledge(sale, shop.slots.accept(sale, packet).ack)
+            val routeFile = File(root, "sale.cfr")
+            val exported = load(2).prepareRouteCfr(sale)
+            routeFile.writeBytes(exported)
+            val proofFile = File(root, "sale.cfw")
+            val args = arrayOf("--path", routeFile.path, "--pin", pin,
+                "--min-height", ready.height.toString(), "--rpc", url(0))
+            command("centrium-node", "relay", *args)
+            fun report() = org.json.JSONObject(File(root, "cli.log").readText())
+            val preview = report()
+            assertEquals("preview", preview.getString("status"))
+            assertEquals(exported.sha256().hex(), preview.getString("path_sha256"))
+            assertEquals(parsed.account, preview.getString("recipient"))
+            assertEquals(parsed.amount, preview.getLong("amount"))
+            command("centrium-node", "relay", *args, "--submit", preview.getString("path_sha256"),
+                "--wallet", faucet, "--max-fee", tip.fee.toString(), "--out", proofFile.path)
+            val result = report()
+            assertEquals("paid", result.getString("status"))
+            val credit = shop.acceptOrderProof(orderId, proofFile.readBytes()) as OrderImportResult.Accepted
+            assertEquals(result.getString("credit_id"), credit.order.creditId)
+            shop.markOrderFulfilled(orderId)
+            val reopened = load(2)
+            val repeat = reopened.acceptOrderProof(orderId, proofFile.readBytes()) as OrderImportResult.Duplicate
+            assertTrue(repeat.order.fulfilled)
+            assertThrows(IllegalArgumentException::class.java) { reopened.markOrderFulfilled(orderId) }
+            assertEquals(balances[2] - tip.fee + UNIT, clients[0].funds(shop.identity.policy)!!.available)
+            println("COURIER_CHECKOUT paid=${result.getLong("height")} credit=${credit.order.creditId} duplicate=true")
             // Verify a portable file after every network process exits.
             nodes.forEach { it.destroy() }
             nodes.forEach { if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly().waitFor() }

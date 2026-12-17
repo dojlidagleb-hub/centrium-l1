@@ -1,8 +1,22 @@
 # Centrium Frontier for Android
 
-[Download the signed testnet APK](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.4.0-testnet/Centrium-Frontier-v0.4.0-testnet.apk) · [Release and checksums](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.4.0-testnet) · [How receipts work](RECEIPTS.md)
+[Download the signed testnet APK](https://github.com/dojlidagleb-hub/centrium-l1/releases/download/v0.5.0-testnet/Centrium-Frontier-v0.5.0-testnet.apk) · [Release and checksums](https://github.com/dojlidagleb-hub/centrium-l1/releases/tag/v0.5.0-testnet) · [How receipts work](RECEIPTS.md)
 
 **Android 12 or later. Test CRX have no monetary value.** The payer needs BLE Central. The receiver needs BLE Peripheral with advertising. Use a separate installation for each role. A third participant must cache the same plan before the offline interval.
+
+## Online transfers in the development build
+
+This section covers the 0.5.0-testnet release and current source build. Build the Android client and Rust nodes from the same checkout when testing against a local cluster. Use a disposable network and a registered, funded test account.
+
+1. In **Wallet**, sync the account and tap **Send**. Paste the recipient's Centrium account ID or scan an account QR. A payment request tied to a Frontier order belongs in **Pay**. Sending a direct transfer will not settle that order.
+2. Enter a positive amount with up to nine decimal places or choose **Max after fee**. Review the network, full recipient, amount, fee and total before confirming. The wallet checks the network, active key, fee, registration, spendable balance and nonce again during submission.
+3. Open **Activity** and check the transaction hash. **Included** means the RPC server reports that exact signed transaction in a finalized block. It does not prove recipient credit. The regular L1 flow relies on the selected RPC server. It does not use a Frontier CFW1 receipt.
+4. A transfer to a new recipient above the larger of 1,000 CRX and 10% of the sender's available balance enters the undo window. Check **Activity → Pending**. Only the sender can request **Cancel transfer**. The cancellation itself costs a fee and must enter a block strictly before the release height. An immediate transfer has no cancellation window.
+5. On interruption, sync the existing operation. The encrypted outbox stores the signed bytes before submission. Frontier and ordinary transfers share this queue. Check the outcome before sending again. A missing pending entry alone cannot establish whether the funds were released or returned.
+
+The wallet retains its last 100 ordinary outgoing submissions locally. The pending view comes from the node and includes outgoing holds independently of that limit. The merchant register retains up to 150 active order records. When it needs room, it saves the oldest fulfilled record and its order reference in encrypted files before removing the live entry. This protects against repeats on the same intact installation. It cannot recover records discarded by older builds or coordinate multiple cash registers.
+
+The new read-only RPC method `crx_getTxHeight` accepts a single 64-digit transaction hash and returns the indexed finalized block height or `null`. The node indexes new blocks atomically with their storage. An upgraded database does not backfill historical blocks. A missing index entry is inconclusive. Use `scripts/cluster_test.ps1` to exercise mobile signing, inclusion, pending ownership, cancellation and balances against four local validators. Add `-Full` to include the Compose tests, Android lint and all APK builds. The script reuses the Gradle and Robolectric Maven caches in Docker volumes.
 
 ## Try it in airplane mode
 
@@ -15,16 +29,16 @@
 
 ## Installation and verification
 
-Version `0.4.0-testnet`, version code 3, package `org.centrium.frontier.testnet`. This non-debuggable package has a separate data directory from the lab edition. It does not migrate old wallets. **Keep existing wallet data.** Clearing data or uninstalling can destroy access to keys and journals. Never override an unexpected signing identity.
+Version `0.5.0-testnet`, version code 4, package `org.centrium.frontier.testnet`. This non-debuggable package has a separate data directory from the lab edition. It does not migrate old wallets. **Keep existing wallet data.** Clearing data or uninstalling can destroy access to keys and journals. Never override an unexpected signing identity.
 
 ```sh
-sha256sum Centrium-Frontier-v0.4.0-testnet.apk
-apksigner verify --verbose --print-certs Centrium-Frontier-v0.4.0-testnet.apk
+sha256sum Centrium-Frontier-v0.5.0-testnet.apk
+apksigner verify --verbose --print-certs Centrium-Frontier-v0.5.0-testnet.apk
 ```
 
 | Check | Expected SHA-256 |
 |---|---|
-| APK bytes | `5dd6363e340c0d3fd07cbb742b0e008278c2c43f4e2ba84793434868fbb667dc` |
+| APK bytes | `bd3e243a8211279e6a339625d815c1ff4ec7e82de8f184f04d613247179d8821` |
 | Signing certificate | `6fae3baf968c1eaa9b366b844d67cc52da1690d83bb670140f316d95588bd7cf` |
 
 Check the certificate against a previously trusted copy when updating. The digest distributed with a download detects corruption. It cannot independently authenticate a compromised distribution channel. See the Android [app signing guide](https://developer.android.com/studio/publish/app-signing) and [apksigner reference](https://developer.android.com/tools/apksigner).
@@ -78,7 +92,7 @@ docker cp centrium-frontier-lab:/tmp/frontier-lab/genesis.json ./artifacts/lab-g
 python scripts/committee_pin.py ./artifacts/lab-genesis.json
 ```
 
-1. Record phone model, OS, patch level and charge. Check BLE visibility and advertising support. Select two dedicated phones with `adb devices -l`. Always specify `adb -s SERIAL`. Install the signed APK manually or with `adb -s SERIAL install Centrium-Frontier-v0.4.0-testnet.apk`. Grant Nearby devices permissions when requested.
+1. Record phone model, OS, patch level and charge. Check BLE visibility and advertising support. Select two dedicated phones with `adb devices -l`. Always specify `adb -s SERIAL`. Install the signed APK manually or with `adb -s SERIAL install Centrium-Frontier-v0.5.0-testnet.apk`. Grant Nearby devices permissions when requested.
 2. On both phones, use `adb -s SERIAL reverse tcp:27700 tcp:27700`. Choose **Set up a wallet** and **Connect & create wallet** with `http://127.0.0.1:27700`. Trusted remote nodes require HTTPS. Compare P-256, HMAC and AES under **Key security** with the remote status. Software, unknown or missing attestation provides no hardware assurance. See [attestation scope](ATTESTATION.md).
 3. **Before opening or importing any plan**, enter the host fingerprint under **Proof** and select **Pin for this wallet**. Match all 64 characters on both devices. This requires `crx_getFrontierProof`. Older wallets with plans can still check standalone files. Use clean test installations for a fresh chain.
 4. Choose **Export registration .hex** under **Wallet** on each phone and save as two separate files. Only this public policy and proof of possession go to the host. Run the following for each account with the actual file and 64-character **My account** value.
